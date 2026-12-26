@@ -139,7 +139,7 @@ test('surfacesCss renders tinted images, solid fills, transparent holes and radi
   const css = surfacesCss([image], runtime);
   assert.ok(css.includes(':root:root:root main[class*="Content_main"]{'));
   assert.ok(css.includes('background-image:linear-gradient(rgba(17,34,51,0.5),rgba(17,34,51,0.5)),url("blob:orig")!important;'));
-  assert.ok(css.includes('background-size:contain!important;'));
+  assert.ok(css.includes('background-size:100% 100%,contain!important;'));
   assert.ok(css.includes('border-radius:12px!important;'));
 
   const fill = surfacesCss([surface({ color: '#112233', strength: 0.4 })], new Map());
@@ -156,9 +156,8 @@ test('surfacesCss renders tinted images, solid fills, transparent holes and radi
 
   assert.equal(surfacesCss([surface({ enabled: false })], runtime), '');
   assert.equal(surfacesCss([surface({ selector: 'main{' })], runtime), '');
-  assert.equal(
-    surfacesCss([surface({ color: '#112233', strength: 0 })], new Map()),
-    ':root:root:root main[class*="Content_main"]{background-image:none!important;background-color:transparent!important;}',
+  assert.ok(
+    surfacesCss([surface({ color: '#112233', strength: 0 })], new Map()).includes('background-image:none!important;background-color:transparent!important;'),
   );
   assert.equal(surfacesCss('bad', runtime), '');
 });
@@ -236,10 +235,13 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   assert.equal(app.addSurfacePreset('content').id, created.id, 'existing preset just opens the editor');
   assert.equal(app.getViewState().background.surfaces.length, 1);
 
-  // Fill colour first: a fresh surface is visibly blue so the change is obvious immediately.
+  // A fresh surface immediately shows the Aurora mesh gradient, so the change is obvious.
   let css = env.doc.getElementById('ymc-surfaces')?.textContent ?? '';
-  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{background-image:none!important;background-color:rgba(37,99,235,0.45)!important;}'));
+  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{background-image:radial-gradient(60% 85% at 12% 18%, rgba(45,212,191,0.55) 0%, rgba(45,212,191,0) 60%)'));
+  assert.ok(css.includes('linear-gradient(135deg, #0b1020 0%, #111827 100%)!important;'));
+  assert.equal(app.getViewState().background.surfaces[0].gradient, 'aurora');
 
+  // Flat colour + tint over the gradient, fit and radius are applied too.
   app.setSurfaceOption(created.id, { name: '  Моя область  ', color: '#112233', strength: 0.6, fit: 'contain', radius: 16 });
   const after = app.getViewState().background.surfaces[0];
   assert.equal(after.name, 'Моя область');
@@ -248,12 +250,13 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   assert.equal(after.fit, 'contain');
   assert.equal(after.radius, 16);
   css = env.doc.getElementById('ymc-surfaces').textContent;
-  assert.ok(css.includes('background-color:rgba(17,34,51,0.6)!important;'));
+  assert.ok(css.includes('background-image:linear-gradient(rgba(17,34,51,0.6),rgba(17,34,51,0.6)),radial-gradient('));
   assert.ok(css.includes('border-radius:16px!important;'));
 
-  // Image upload.
+  // Image upload replaces the gradient base and keeps the colour as a tint.
   const result = await app.setSurfaceFile(created.id, makeFile(env.win, [1, 2, 3, 4], 'area.png'));
   assert.deepEqual(result, { ok: true });
+  assert.equal(app.getViewState().background.surfaces[0].gradient, null);
   const meta = app.getViewState().background.surfaces[0].meta;
   assert.equal(meta.name, 'area.png');
   assert.equal(meta.width, 64);
@@ -265,7 +268,7 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   assert.ok(originalUrl.startsWith('blob:test-'));
   css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes(`linear-gradient(rgba(17,34,51,0.6),rgba(17,34,51,0.6)),url("${originalUrl}")!important;`));
-  assert.ok(css.includes('background-size:contain!important;'));
+  assert.ok(css.includes('background-size:100% 100%,contain!important;'));
 
   // Blur is baked through the canvas factory and stored separately.
   app.setSurfaceOption(created.id, { blur: 8 });
@@ -310,22 +313,40 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   const restoredMeta = view2.background.surfaces[0].meta;
   assert.equal(restoredMeta.name, 'area.png');
 
-  // Reset settings keeps the picture but restores defaults.
+  // Reset settings keeps the picture visible and restores the default gradient/colour/effects.
   app2.setSurfaceOption(created.id, { blur: 0 });
-  app2.setSurfaceOption(created.id, { fit: 'stretch', radius: 40, color: '#ff0000', strength: 0.9 });
+  app2.setSurfaceOption(created.id, { fit: 'stretch', radius: 40, color: '#ff0000', strength: 0.9, gradient: 'sunset', pattern: 'dots', grain: 0.2 });
   app2.resetSurface(created.id);
   const reset = app2.getViewState().background.surfaces[0];
   assert.deepEqual(
-    { fit: reset.fit, radius: reset.radius, color: reset.color, strength: reset.strength, blur: reset.blur, name: reset.name },
-    { fit: 'cover', radius: 0, color: '#000000', strength: 0.35, blur: 0, name: 'Моя область' },
+    {
+      fit: reset.fit, radius: reset.radius, color: reset.color, strength: reset.strength, blur: reset.blur, name: reset.name,
+      gradient: reset.gradient, pattern: reset.pattern, grain: reset.grain,
+    },
+    {
+      fit: 'cover', radius: 0, color: '#2563eb', strength: 0, blur: 0, name: 'Моя область',
+      gradient: null, pattern: 'none', grain: 0,
+    },
+    'a surface with an uploaded picture keeps showing the picture (no gradient)',
   );
   assert.ok(reset.meta, 'reset keeps the uploaded picture');
 
-  // Removing the image leaves a fill; removing the surface deletes everything.
+  // Removing the image leaves a transparent hole (the app background shows through).
   await app2.removeSurfaceImage(created.id);
   assert.equal(app2.getViewState().background.surfaces[0].meta, null);
   assert.equal(await loadAssetBlob(surfaceAssetKey(created.id)), null);
-  assert.ok(env2.doc.getElementById('ymc-surfaces').textContent.includes('background-color:rgba(0,0,0,0.35)!important;'));
+  const holeCss = env2.doc.getElementById('ymc-surfaces').textContent;
+  assert.ok(holeCss.includes('background-image:none!important;background-color:transparent!important;'));
+
+  // Without a picture, resetting brings back the default Aurora gradient.
+  await app2.setSurfaceFile(created.id, makeFile(env2.win, [5, 6], 'again.png'));
+  assert.equal(app2.getViewState().background.surfaces[0].gradient, null);
+  await app2.removeSurfaceImage(created.id);
+  app2.resetSurface(created.id);
+  const gradientSurface = app2.getViewState().background.surfaces[0];
+  assert.equal(gradientSurface.gradient, 'aurora');
+  assert.equal(gradientSurface.strength, 0);
+  assert.ok(env2.doc.getElementById('ymc-surfaces').textContent.includes('radial-gradient(60% 85% at 12% 18%'));
   await app2.removeSurface(created.id);
   assert.equal(app2.getViewState().background.surfaces.length, 0);
   assert.equal(app2.getViewState().editingSurfaceId, null);
@@ -359,7 +380,8 @@ test('surface picker adds a surface for any clicked background and reuses an exi
   assert.equal(state.background.surfaces[0].name, 'Основная область');
   assert.ok(state.editingSurfaceId);
   const css = env.doc.getElementById('ymc-surfaces').textContent;
-  assert.ok(css.includes(':root:root:root body > main:nth-of-type(1){background-image:none!important;background-color:rgba(37,99,235,0.45)!important;}'));
+  assert.ok(css.includes(':root:root:root body > main:nth-of-type(1){background-image:radial-gradient(60% 85% at 12% 18%'));
+  assert.ok(css.includes('background-color:transparent!important;'));
 
   // Picking the same background again only reopens its editor.
   app.closeSurfaceEditor();
@@ -445,7 +467,7 @@ test('Background tab shows preset chips, surface editor and uploads / edits / de
   assert.equal(app.getViewState().background.surfaces[0].name, 'Плеер');
   let css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('section[class*="PlayerBarDesktopWithBackgroundProgressBar_root"]'));
-  assert.ok(css.includes('background-size:contain!important;'));
+  assert.ok(css.includes('background-size:100% 100%,contain!important;'));
   assert.ok(css.includes('border-radius:18px!important;'));
   assert.ok(css.includes('rgba(51,102,153,0.7)'));
 

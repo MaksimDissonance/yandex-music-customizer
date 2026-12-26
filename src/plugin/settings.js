@@ -7,6 +7,15 @@ import {
   MAX_SURFACE_BLUR,
   MAX_SURFACE_RADIUS,
 } from './surfaces.js';
+import {
+  PATTERN_IDS,
+  MIN_PATTERN_SIZE,
+  MAX_PATTERN_SIZE,
+  MAX_GRAIN,
+  DEFAULT_PATTERN_SIZE,
+  DEFAULT_PATTERN_OPACITY,
+  findGradient,
+} from './patterns.js';
 
 export const SETTINGS_KEY = 'ymc.settings.v1';
 export const SETTINGS_VERSION = 1;
@@ -42,6 +51,13 @@ export function createDefaultSettings() {
       meta: null,
       tracks: [],
       surfaces: [],
+      gradient: null,
+      pattern: 'none',
+      patternColor: '#ffffff',
+      patternSize: DEFAULT_PATTERN_SIZE,
+      patternOpacity: DEFAULT_PATTERN_OPACITY,
+      grain: 0,
+      animatedGradient: false,
     },
     hide: { entries: [] },
     move: { entries: [] },
@@ -156,6 +172,15 @@ function normalizeSurfaces(rawSurfaces) {
       strength: Number.isFinite(entry.strength) ? clamp(entry.strength, 0, 1) : 0.35,
       blur: Number.isFinite(entry.blur) ? Math.round(clamp(entry.blur, 0, MAX_SURFACE_BLUR)) : 0,
       radius: Number.isFinite(entry.radius) ? Math.round(clamp(entry.radius, 0, MAX_SURFACE_RADIUS)) : 0,
+      gradient: typeof entry.gradient === 'string' && findGradient(entry.gradient) ? entry.gradient : null,
+      pattern: PATTERN_IDS.includes(entry.pattern) ? entry.pattern : 'none',
+      patternColor: normalizeHex(entry.patternColor) ?? '#ffffff',
+      patternSize: Number.isFinite(entry.patternSize)
+        ? Math.round(clamp(entry.patternSize, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE))
+        : DEFAULT_PATTERN_SIZE,
+      patternOpacity: Number.isFinite(entry.patternOpacity) ? clamp(entry.patternOpacity, 0, 1) : DEFAULT_PATTERN_OPACITY,
+      grain: Number.isFinite(entry.grain) ? clamp(entry.grain, 0, MAX_GRAIN) : 0,
+      animatedGradient: entry.animatedGradient === true,
       enabled: entry.enabled !== false,
       meta: normalizeMeta(entry.meta),
       updatedAt,
@@ -241,6 +266,15 @@ export function normalizeSettings(raw) {
   else if (bg.meta) bg.source = 'custom';
   bg.tracks = normalizeTrackBackgrounds(rawBg.tracks);
   bg.surfaces = normalizeSurfaces(rawBg.surfaces);
+  bg.gradient = typeof rawBg.gradient === 'string' && findGradient(rawBg.gradient) ? rawBg.gradient : null;
+  bg.pattern = PATTERN_IDS.includes(rawBg.pattern) ? rawBg.pattern : 'none';
+  bg.patternColor = normalizeHex(rawBg.patternColor) ?? '#ffffff';
+  bg.patternSize = Number.isFinite(rawBg.patternSize)
+    ? Math.round(clamp(rawBg.patternSize, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE))
+    : DEFAULT_PATTERN_SIZE;
+  bg.patternOpacity = Number.isFinite(rawBg.patternOpacity) ? clamp(rawBg.patternOpacity, 0, 1) : DEFAULT_PATTERN_OPACITY;
+  bg.grain = Number.isFinite(rawBg.grain) ? clamp(rawBg.grain, 0, MAX_GRAIN) : 0;
+  bg.animatedGradient = rawBg.animatedGradient === true;
 
   // Hidden elements
   const rawHide = isObject(raw.hide) ? raw.hide : {};

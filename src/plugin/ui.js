@@ -1,6 +1,7 @@
 import { SHADOW_CSS } from './ui-styles.js';
 import { PRESETS } from './theme.js';
 import { UI_THEMES, UI_DESIGNS, UI_SHAPES, UI_DENSITIES } from './ui-theme.js';
+import { GRADIENT_PRESETS, PATTERN_PRESETS, patternPreviewStyle } from './patterns.js';
 
 const TAB_DEFS = [
   { id: 'theme', label: 'Тема', icon: 'palette' },
@@ -126,6 +127,66 @@ function themeTab(s) {
     </div>`;
 }
 
+function gradientPicker(current, action) {
+  const noneActive = !current;
+  const cards = GRADIENT_PRESETS.map((preset) => `<button type="button" class="grad-card${current === preset.id ? ' is-active' : ''}" data-action="${action}" data-gradient="${esc(preset.id)}" aria-pressed="${current === preset.id}" title="${esc(preset.name)}"><span class="grad-swatch" style="background:${preset.css}"></span><span class="grad-name">${esc(preset.name)}</span></button>`).join('');
+  return `<div class="grad-grid" role="group" aria-label="Градиенты">
+    <button type="button" class="grad-card${noneActive ? ' is-active' : ''}" data-action="${action}" data-gradient="" aria-pressed="${noneActive}" title="Без градиента"><span class="grad-swatch grad-swatch-none">${icon('image', 16)}</span><span class="grad-name">Без градиента</span></button>
+    ${cards}
+  </div>`;
+}
+
+function patternPicker(current, action) {
+  const cards = PATTERN_PRESETS.map((preset) => `<button type="button" class="pattern-card${current === preset.id ? ' is-active' : ''}" data-action="${action}" data-pattern="${esc(preset.id)}" aria-pressed="${current === preset.id}" title="${esc(preset.name)}"><span class="pattern-swatch"${preset.id === 'none' ? '' : ` style="${esc(patternPreviewStyle(preset.id))}"`}>${preset.id === 'none' ? icon('x', 14) : ''}</span><span class="pattern-name">${esc(preset.name)}</span></button>`).join('');
+  return `<div class="pattern-grid" role="group" aria-label="Узоры">${cards}</div>`;
+}
+
+function swatchRow(current, action, label, small = false) {
+  const swatches = SURFACE_SWATCHES.map(([value, name]) => `<button type="button" class="swatch${small ? ' swatch-sm' : ''}${current === value ? ' is-active' : ''}" data-action="${action}" data-color="${value}" style="background:${value}" aria-label="${esc(label)}: ${esc(name)}" title="${esc(name)}"></button>`).join('');
+  return `<div class="swatches${small ? ' swatches-inline' : ''}" role="group" aria-label="${esc(label)}">${swatches}</div>`;
+}
+
+function decorRangeBlock({ prefix, fields, values }) {
+  const rows = fields.map(({ key, label, min, max, step, format }) => {
+    const value = values[key];
+    const shown = format(value);
+    const id = `ymc-${prefix}-${key}`;
+    return `<div class="range-row">
+      <div class="range-head"><label class="range-label" for="${id}">${esc(label)}</label><span class="range-value" data-${prefix}-value="${key}">${shown}</span></div>
+      <input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-${prefix}-range="${key}">
+    </div>`;
+  }).join('');
+  return rows;
+}
+
+function bgDecorControls(bg) {
+  const fmtPx = (v) => `${Math.round(v)} px`;
+  const fmtPct = (v) => `${Math.round(v * 100)}%`;
+  const ranges = decorRangeBlock({
+    prefix: 'bg',
+    fields: [
+      { key: 'patternSize', label: 'Размер узора', min: 8, max: 96, step: 1, format: fmtPx },
+      { key: 'patternOpacity', label: 'Яркость узора', min: 0, max: 1, step: 0.02, format: fmtPct },
+      { key: 'grain', label: 'Зерно (шум)', min: 0, max: 0.5, step: 0.01, format: fmtPct },
+    ],
+    values: bg,
+  });
+  return `
+    <div class="decor-sub">
+      <div class="surface-editor-label">Узор поверх градиента</div>
+      ${patternPicker(bg.pattern, 'bg-pattern')}
+      <div class="decor-color-row">
+        <span class="decor-color-label">Цвет узора</span>
+        ${swatchRow(bg.patternColor, 'bg-pattern-color', 'Цвет узора', true)}
+      </div>
+      ${ranges}
+      <label class="toggle-row" style="margin-top:12px">
+        <span class="toggle-text"><span class="toggle-label">Живой градиент</span><span class="toggle-sub">Плавное движение. Работает, пока не выбран узор и зерно.</span></span>
+        <span class="switch"><input type="checkbox" data-bg-toggle="animatedGradient"${bg.animatedGradient ? ' checked' : ''}><span></span></span>
+      </label>
+    </div>`;
+}
+
 function toggleRow({ dataAttr, key, label, sub, checked }) {
   return `<label class="toggle-row">
     <span class="toggle-text"><span class="toggle-label">${esc(label)}</span><span class="toggle-sub">${esc(sub)}</span></span>
@@ -146,25 +207,41 @@ function surfaceEditorScreen(s) {
     : `<span class="dropzone-icon">${icon('upload', 20)}</span>
        <span class="dropzone-title">Загрузить картинку</span>
        <span class="dropzone-sub">Нажми или перетащи файл: PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
-  const swatches = SURFACE_SWATCHES.map(([value, label]) => `<button type="button" class="swatch${editing.color === value ? ' is-active' : ''}" data-action="surface-swatch" data-color="${value}" style="background:${value}" aria-label="Цвет: ${esc(label)}" title="${esc(label)}"></button>`).join('');
+  const gradientHint = editing.gradient
+    ? 'Градиент заменяет картинку. Чтобы показать картинку, выбери «Без градиента».'
+    : 'Готовый градиент из нескольких цветовых пятен — рисуется кодом и остаётся чётким на любом экране.';
+  const colorHint = editing.gradient
+    ? 'Цвет и сила тона накладываются поверх градиента как тонировка.'
+    : (editing.hasImage
+      ? 'Цвет и сила тона накладываются поверх картинки как тонировка.'
+      : 'Цвет заливает фон. При силе 0% фон становится прозрачным.');
+  const fmtPx = (v) => `${Math.round(v)} px`;
+  const fmtPct = (v) => `${Math.round(v * 100)}%`;
+  const decorRanges = decorRangeBlock({
+    prefix: 'surface',
+    fields: [
+      { key: 'patternSize', label: 'Размер узора', min: 8, max: 96, step: 1, format: fmtPx },
+      { key: 'patternOpacity', label: 'Яркость узора', min: 0, max: 1, step: 0.02, format: fmtPct },
+      { key: 'grain', label: 'Зерно (шум)', min: 0, max: 0.5, step: 0.01, format: fmtPct },
+    ],
+    values: editing,
+  });
 
   return `
     <div class="surface-editor-screen" data-surface-editor data-surface-id="${esc(editing.id)}">
-      <button type="button" class="back-btn" data-action="surface-editor-close">${icon('arrowLeft', 16)}<span>Все фоны</span></button>
+      <div class="editor-top">
+        <button type="button" class="back-btn" data-action="surface-editor-close">${icon('arrowLeft', 16)}<span>Все фоны</span></button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="surface-editor-close">Готово</button>
+      </div>
       <input class="surface-name-input" type="text" data-surface-name value="${esc(editing.name)}" maxlength="80" aria-label="Название фона" placeholder="Название фона">
       <p class="hint" style="margin:6px 2px 0">Изменения применяются сразу — посмотри на приложение слева.</p>
 
       <div class="editor-block">
-        <div class="editor-step"><span class="step-num">1</span><span class="step-title">Картинка</span></div>
-        <div class="dropzone surface-dropzone${editing.hasImage ? ' has-image' : ''}" data-surface-dropzone data-action="surface-pick-file" role="button" tabindex="0" aria-label="Загрузить картинку для фона">${dropzone}</div>
-        ${editing.hasImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="surface-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="surface-remove-image">Убрать картинку</button></div>' : ''}
-        <input class="file-input" data-surface-file-input data-surface-id="${esc(editing.id)}" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
-      </div>
-
-      <div class="editor-block">
-        <div class="editor-step"><span class="step-num">2</span><span class="step-title">Цвет</span></div>
-        <p class="hint" style="margin-bottom:8px">${editing.hasImage ? 'Цвет накладывается поверх картинки как тонировка.' : 'Без картинки цвет заливает фон. При силе 0% фон становится прозрачным.'}</p>
-        <div class="swatches" role="group" aria-label="Быстрый цвет">${swatches}</div>
+        <div class="editor-step"><span class="step-num">1</span><span class="step-title">Стиль фона</span></div>
+        ${gradientPicker(editing.gradient, 'surface-gradient')}
+        <p class="hint" style="margin:8px 0 10px">${gradientHint}</p>
+        <div class="surface-editor-label">Или сплошной цвет</div>
+        ${swatchRow(editing.color, 'surface-swatch', 'Цвет фона')}
         <div class="color-row">
           <span class="color-name">Свой цвет</span>
           <span class="color-picker"><input type="color" data-surface-color value="${esc(editing.color)}" aria-label="Цвет фона: выбрать"></span>
@@ -174,10 +251,33 @@ function surfaceEditorScreen(s) {
           <div class="range-head"><label class="range-label" for="ymc-surface-strength">Сила тона</label><span class="range-value" data-surface-value="strength">${Math.round(editing.strength * 100)}%</span></div>
           <input id="ymc-surface-strength" type="range" min="0" max="1" step="0.05" value="${editing.strength}" data-surface-range="strength">
         </div>
+        <p class="hint" style="margin-top:6px">${colorHint}</p>
       </div>
 
       <div class="editor-block">
-        <div class="editor-step"><span class="step-num">3</span><span class="step-title">Форма и эффекты</span></div>
+        <div class="editor-step"><span class="step-num">2</span><span class="step-title">Узор и зерно</span></div>
+        ${patternPicker(editing.pattern, 'surface-pattern')}
+        <div class="decor-color-row">
+          <span class="decor-color-label">Цвет узора</span>
+          ${swatchRow(editing.patternColor, 'surface-pattern-color', 'Цвет узора', true)}
+        </div>
+        ${decorRanges}
+        ${editing.gradient ? `<label class="toggle-row" style="margin-top:10px">
+          <span class="toggle-text"><span class="toggle-label">Живой градиент</span><span class="toggle-sub">Плавное движение. Работает, пока не выбран узор и зерно.</span></span>
+          <span class="switch"><input type="checkbox" data-surface-toggle="animatedGradient"${editing.animatedGradient ? ' checked' : ''}><span></span></span>
+        </label>` : ''}
+      </div>
+
+      <div class="editor-block">
+        <div class="editor-step"><span class="step-num">3</span><span class="step-title">Картинка</span></div>
+        <div class="dropzone surface-dropzone${editing.hasImage ? ' has-image' : ''}" data-surface-dropzone data-action="surface-pick-file" role="button" tabindex="0" aria-label="Загрузить картинку для фона">${dropzone}</div>
+        ${editing.hasImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="surface-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="surface-remove-image">Убрать картинку</button></div>' : ''}
+        <input class="file-input" data-surface-file-input data-surface-id="${esc(editing.id)}" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
+        <p class="hint" style="margin-top:8px">Картинка заменяет градиент. Убрать картинку — вернётся градиент или цвет.</p>
+      </div>
+
+      <div class="editor-block">
+        <div class="editor-step"><span class="step-num">4</span><span class="step-title">Форма и эффекты</span></div>
         <div class="range-row">
           <div class="range-head"><label class="range-label" for="ymc-surface-blur">Размытие картинки</label><span class="range-value" data-surface-value="blur">${Math.round(editing.blur)} px</span></div>
           <input id="ymc-surface-blur" type="range" min="0" max="30" step="1" value="${editing.blur}" data-surface-range="blur">
@@ -188,12 +288,11 @@ function surfaceEditorScreen(s) {
         </div>
         <div class="surface-editor-label">Как вписать картинку</div>
         <div class="segmented" role="group" aria-label="Заполнение фона элемента">${fits}</div>
+        <label class="toggle-row" style="margin-top:12px">
+          <span class="toggle-text"><span class="toggle-label">Показывать фон</span><span class="toggle-sub">Выключи, чтобы временно вернуть исходный вид</span></span>
+          <span class="switch"><input type="checkbox" data-surface-enabled${editing.enabled ? ' checked' : ''}><span></span></span>
+        </label>
       </div>
-
-      <label class="toggle-row" style="margin-top:12px">
-        <span class="toggle-text"><span class="toggle-label">Показывать фон</span><span class="toggle-sub">Выключи, чтобы временно вернуть исходный вид</span></span>
-        <span class="switch"><input type="checkbox" data-surface-enabled${editing.enabled ? ' checked' : ''}><span></span></span>
-      </label>
 
       <div class="btn-row" style="margin-top:14px">
         <button type="button" class="btn btn-primary btn-sm btn-block" data-action="surface-editor-close">Готово</button>
@@ -256,7 +355,10 @@ function backgroundTab(s) {
   const tracks = s.backgroundTracks ?? [];
   const hasTrackImage = Boolean(track && s.trackImageUrl);
   const hasGlobalImage = Boolean(s.hasGlobalImage);
-  const effectiveLabel = ({ cover: 'обложка трека', track: 'своя картинка трека', global: 'общая картинка' }[s.effectiveKind] ?? 'фон не задан');
+  const gradientPreset = bg.gradient ? GRADIENT_PRESETS.find((item) => item.id === bg.gradient) : null;
+  const effectiveLabel = gradientPreset
+    ? `градиент «${gradientPreset.name}»`
+    : ({ cover: 'обложка трека', track: 'своя картинка трека', global: 'общая картинка' }[s.effectiveKind] ?? 'фон не задан');
   const sourceHint = source === 'cover'
     ? 'Фон автоматически меняется под каждую песню: используется обложка текущего трека.'
     : 'У каждой песни может быть своя картинка. Если для трека своей нет — показывается общая, а без неё — обложка.';
@@ -351,22 +453,28 @@ function backgroundTab(s) {
       <p class="hint" style="margin-top:9px">${sourceHint}</p>
       <p class="hint" style="margin-top:5px">Сейчас: <strong>${esc(effectiveLabel)}</strong>.</p>
       <div style="margin-top:10px">${nowPlaying}</div>
+      <div class="decor-block">
+        <div class="surface-editor-label">Или готовый градиент</div>
+        ${gradientPicker(bg.gradient, 'bg-gradient')}
+        <p class="hint" style="margin-top:7px">${bg.gradient ? 'Градиент заменяет обложку и картинку. Выбери «Без градиента», чтобы вернуться к ним.' : 'Градиент из нескольких цветовых пятен — без картинок, чёткий на любом экране.'}</p>
+        ${bg.gradient ? bgDecorControls(bg) : ''}
+      </div>
     </div>
     ${customSections}
     <div class="section">
       <h3 class="section-title">Где и как показывать</h3>
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Экран «Плеер на весь экран»', checked: bg.showInPlayer })}
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон везде: все экраны, панели и плеер', checked: bg.showInApp })}
-      <p class="hint" style="margin:8px 2px 12px">«Всё приложение» включает и полноэкранный плеер. Картинки хранятся локально и никуда не отправляются.</p>
-      <div class="segmented" role="group" aria-label="Заполнение фона">${fits}</div>
+      <p class="hint" style="margin:8px 2px 12px">«Всё приложение» включает и полноэкранный плеер. Картинки и настройки хранятся локально и никуда не отправляются.</p>
+      ${bg.gradient ? `<p class="hint">Для градиента работают затемнение, узор и зерно; вписывание и размытие относятся к картинке.</p>` : `<div class="segmented" role="group" aria-label="Заполнение фона">${fits}</div>`}
       <div class="range-row" style="margin-top:12px">
         <div class="range-head"><label class="range-label" for="ymc-dim">Затемнение</label><span class="range-value" data-range-value="dim">${Math.round(bg.dim * 100)}%</span></div>
         <input id="ymc-dim" type="range" min="0" max="0.8" step="0.01" value="${bg.dim}" data-range="dim">
       </div>
-      <div class="range-row">
+      ${bg.gradient ? '' : `<div class="range-row">
         <div class="range-head"><label class="range-label" for="ymc-blur">Размытие</label><span class="range-value" data-range-value="blur">${Math.round(bg.blur)} px</span></div>
         <input id="ymc-blur" type="range" min="0" max="20" step="1" value="${bg.blur}" data-range="blur">
-      </div>
+      </div>`}
     </div>
     ${surfacesOverview(s)}`;
 }
@@ -673,12 +781,25 @@ export function createUi(app) {
         const id = currentEditorId(target);
         if (id) {
           const surface = app.getViewState().background.surfaces.find((item) => item.id === id);
-          const patch = { color: target.dataset.color };
-          if (surface && !surface.meta && surface.strength <= 0.01) patch.strength = 0.5;
+          const patch = { color: target.dataset.color, gradient: null };
+          if (surface && surface.strength <= 0.01) patch.strength = 0.5;
           app.setSurfaceOption(id, patch);
         }
         break;
       }
+      case 'surface-gradient':
+      case 'surface-pattern':
+      case 'surface-pattern-color': {
+        const id = currentEditorId(target);
+        if (!id) break;
+        if (action === 'surface-gradient') app.setSurfaceOption(id, { gradient: target.dataset.gradient || null });
+        else if (action === 'surface-pattern') app.setSurfaceOption(id, { pattern: target.dataset.pattern });
+        else app.setSurfaceOption(id, { patternColor: target.dataset.color });
+        break;
+      }
+      case 'bg-gradient': app.setBackgroundOption({ gradient: target.dataset.gradient || null }); break;
+      case 'bg-pattern': app.setBackgroundOption({ pattern: target.dataset.pattern }); break;
+      case 'bg-pattern-color': app.setBackgroundOption({ patternColor: target.dataset.color }); break;
       case 'elements-mode': app.setElementsMode(target.dataset.mode); break;
       case 'surface-toggle': {
         const surface = app.getViewState().surfaceViews?.find((item) => item.id === target.dataset.surfaceId);
@@ -747,13 +868,24 @@ export function createUi(app) {
       }
       return;
     }
+    if (target.matches?.('input[data-bg-range]')) {
+      const key = target.dataset.bgRange;
+      const num = Number(target.value);
+      const label = target.closest('.range-row')?.querySelector(`[data-bg-value="${key}"]`);
+      if (label) label.textContent = key === 'patternSize' ? `${Math.round(num)} px` : `${Math.round(num * 100)}%`;
+      app.setBackgroundOption({ [key]: num }, { rerender: false });
+      return;
+    }
     if (target.matches?.('input[data-surface-range]')) {
       const key = target.dataset.surfaceRange;
       const id = currentEditorId(target);
       if (!id) return;
       const num = Number(target.value);
       const label = target.closest('.range-row')?.querySelector('[data-surface-value]');
-      if (label) label.textContent = key === 'strength' ? `${Math.round(num * 100)}%` : `${Math.round(num)} px`;
+      if (label) {
+        const percent = key === 'strength' || key === 'patternOpacity' || key === 'grain';
+        label.textContent = percent ? `${Math.round(num * 100)}%` : `${Math.round(num)} px`;
+      }
       app.setSurfaceOption(id, { [key]: num }, { rerender: false });
       return;
     }
@@ -797,6 +929,15 @@ export function createUi(app) {
     }
     if (target.matches?.('input[data-bg]')) {
       app.setBackgroundOption({ [target.dataset.bg]: target.checked });
+      return;
+    }
+    if (target.matches?.('input[data-bg-toggle]')) {
+      app.setBackgroundOption({ [target.dataset.bgToggle]: target.checked });
+      return;
+    }
+    if (target.matches?.('input[data-surface-toggle]')) {
+      const id = currentEditorId(target);
+      if (id) app.setSurfaceOption(id, { [target.dataset.surfaceToggle]: target.checked });
       return;
     }
     if (target.matches?.('input[data-surface-enabled]')) {

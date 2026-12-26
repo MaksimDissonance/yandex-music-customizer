@@ -1,4 +1,4 @@
-import { normalizeHex, rgba } from './theme.js';
+import { ANIMATED_GRADIENT_CSS, decorDeclarations, DEFAULT_PATTERN_OPACITY, DEFAULT_PATTERN_SIZE } from './patterns.js';
 
 export const MAX_SURFACES = 60;
 export const MAX_MOVE_ENTRIES = 100;
@@ -65,22 +65,8 @@ export function surfaceBlurAssetKey(id) {
   return `surface-blur:${id}`;
 }
 
-function cssUrl(url) {
-  return String(url).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, '');
-}
-
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
-}
-
-function tintOf(surface) {
-  const color = normalizeHex(surface.color) ?? '#000000';
-  const strength = Number.isFinite(surface.strength) ? clamp(surface.strength, 0, 1) : 0.35;
-  try {
-    return rgba(color, strength);
-  } catch {
-    return `rgba(0,0,0,${strength})`;
-  }
 }
 
 function isValidRuleSelector(selector, doc) {
@@ -99,39 +85,55 @@ function isValidRuleSelector(selector, doc) {
 /**
  * CSS for user-defined background surfaces. Every rule is prefixed with :root:root:root
  * so it wins over the app's own !important rules (including our app-wide overrides).
- * A surface can show a picture with a coloured tint, or just a fill / transparent hole.
+ * A surface can be a photo with a tint, a mesh gradient, a flat colour or a transparent
+ * hole, and can add a pattern, grain, blur and rounded corners on top.
  */
 export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.document) {
   if (!Array.isArray(surfaces)) return '';
   const rules = [];
+  const reduced = [];
+  let hasAnimated = false;
   for (const surface of surfaces) {
     if (!surface || surface.enabled === false) continue;
     const selector = String(surface.selector ?? '').trim();
     if (!isValidRuleSelector(selector, doc)) continue;
     const rt = runtime instanceof Map ? runtime.get(surface.id) : runtime?.[surface.id];
     const strength = Number.isFinite(surface.strength) ? clamp(surface.strength, 0, 1) : 0.35;
-    const tint = tintOf(surface);
     const blur = Number.isFinite(surface.blur) ? clamp(surface.blur, 0, MAX_SURFACE_BLUR) : 0;
-    const fit = SURFACE_FITS.includes(surface.fit) ? surface.fit : 'cover';
     const radius = Number.isFinite(surface.radius) ? Math.round(clamp(surface.radius, 0, MAX_SURFACE_RADIUS)) : 0;
     const imageUrl = rt?.url
       ? ((blur > 0 && rt.blurredUrl && rt.blurredFor === blur) ? rt.blurredUrl : rt.url)
       : null;
 
-    let decl = '';
-    if (imageUrl) {
-      decl += `background-image:linear-gradient(${tint},${tint}),url("${cssUrl(imageUrl)}")!important;`
-        + `background-size:${fit}!important;background-position:center!important;`
-        + 'background-repeat:no-repeat!important;background-color:transparent!important;';
-    } else if (strength > 0) {
-      decl += `background-image:none!important;background-color:${tint}!important;`;
-    } else {
-      decl += 'background-image:none!important;background-color:transparent!important;';
-    }
+    const decor = decorDeclarations({
+      gradient: surface.gradient ?? null,
+      pattern: surface.pattern ?? 'none',
+      patternColor: surface.patternColor ?? '#ffffff',
+      patternSize: Number.isFinite(surface.patternSize) ? surface.patternSize : DEFAULT_PATTERN_SIZE,
+      patternOpacity: Number.isFinite(surface.patternOpacity) ? surface.patternOpacity : DEFAULT_PATTERN_OPACITY,
+      grain: surface.grain ?? 0,
+      color: surface.color,
+      strength,
+      imageUrl,
+      fit: surface.fit,
+      animatedGradient: surface.animatedGradient === true,
+    });
+    let decl = decor.decl;
     if (radius > 0) decl += `border-radius:${radius}px!important;`;
+    if (decor.animated) {
+      hasAnimated = true;
+      decl += 'animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;';
+      reduced.push(`:root:root:root ${selector}{animation:none!important;}`);
+    }
     rules.push(`:root:root:root ${selector}{${decl}}`);
   }
-  return rules.join('\n');
+  if (!rules.length) return '';
+  let css = rules.join('\n');
+  if (hasAnimated) {
+    css += `\n${ANIMATED_GRADIENT_CSS}`;
+    css += `\n@media (prefers-reduced-motion: reduce){${reduced.join('')}}`;
+  }
+  return css;
 }
 
 /** CSS for user-moved elements. `translate` is used instead of `transform` so the app's own transforms survive. */

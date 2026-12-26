@@ -36,6 +36,17 @@ import {
   surfacesCss,
 } from './surfaces.js';
 import {
+  GRADIENT_PRESETS,
+  PATTERN_PRESETS,
+  PATTERN_IDS,
+  MIN_PATTERN_SIZE,
+  MAX_PATTERN_SIZE,
+  MAX_GRAIN,
+  DEFAULT_PATTERN_SIZE,
+  DEFAULT_PATTERN_OPACITY,
+  findGradient,
+} from './patterns.js';
+import {
   UI_THEME_IDS,
   UI_DESIGN_IDS,
   UI_SHAPE_IDS,
@@ -196,6 +207,8 @@ export class Customizer {
       track: this.track,
       trackImageUrl: this.trackImageUrl,
       backgroundTracks: bg.tracks,
+      gradientPresets: GRADIENT_PRESETS,
+      patternPresets: PATTERN_PRESETS,
       surfaces: bg.surfaces,
       surfaceViews: (bg.surfaces ?? []).map((item) => {
         const runtime = this.surfaceRuntime.get(item.id);
@@ -382,6 +395,25 @@ export class Customizer {
     let blurChanged = false;
 
     if ('source' in patch && (patch.source === 'cover' || patch.source === 'custom')) bg.source = patch.source;
+    if ('gradient' in patch) {
+      if (patch.gradient === null || patch.gradient === '') bg.gradient = null;
+      else if (typeof patch.gradient === 'string' && findGradient(patch.gradient)) bg.gradient = patch.gradient;
+    }
+    if ('pattern' in patch && PATTERN_IDS.includes(patch.pattern)) bg.pattern = patch.pattern;
+    if ('patternColor' in patch) {
+      const hex = normalizeHex(patch.patternColor);
+      if (hex) bg.patternColor = hex;
+    }
+    if ('patternSize' in patch && Number.isFinite(Number(patch.patternSize))) {
+      bg.patternSize = Math.round(Math.min(MAX_PATTERN_SIZE, Math.max(MIN_PATTERN_SIZE, Number(patch.patternSize))));
+    }
+    if ('patternOpacity' in patch && Number.isFinite(Number(patch.patternOpacity))) {
+      bg.patternOpacity = Math.min(1, Math.max(0, Number(patch.patternOpacity)));
+    }
+    if ('grain' in patch && Number.isFinite(Number(patch.grain))) {
+      bg.grain = Math.min(MAX_GRAIN, Math.max(0, Number(patch.grain)));
+    }
+    if ('animatedGradient' in patch) bg.animatedGradient = Boolean(patch.animatedGradient);
     if ('showInPlayer' in patch) bg.showInPlayer = Boolean(patch.showInPlayer);
     if ('showInApp' in patch) bg.showInApp = Boolean(patch.showInApp);
     if ('fit' in patch && ['cover', 'contain', 'stretch'].includes(patch.fit)) bg.fit = patch.fit;
@@ -466,6 +498,7 @@ export class Customizer {
       width: info.width,
       height: info.height,
     };
+    this.settings.background.gradient = null;
     this.settings.background.source = 'custom';
     this.message = { type: 'success', text: 'Общая картинка установлена.' };
     this._applyBackground();
@@ -635,12 +668,19 @@ export class Customizer {
       name,
       selector,
       fit: 'cover',
-      // A fresh surface is immediately visible: a blue tint on the chosen area shows
-      // right away that it worked, then the user can replace it with a picture or colour.
+      // A fresh surface is immediately eye-catching: the "Aurora" mesh gradient fills the
+      // chosen area right away, then the picture / colour / pattern can be changed.
+      gradient: 'aurora',
       color: '#2563eb',
-      strength: 0.45,
+      strength: 0,
       blur: 0,
       radius: 0,
+      pattern: 'none',
+      patternColor: '#ffffff',
+      patternSize: DEFAULT_PATTERN_SIZE,
+      patternOpacity: DEFAULT_PATTERN_OPACITY,
+      grain: 0,
+      animatedGradient: false,
       enabled: true,
       meta: null,
       updatedAt: Date.now(),
@@ -781,6 +821,10 @@ export class Customizer {
     }
     if ('enabled' in patch) surface.enabled = Boolean(patch.enabled);
     if ('fit' in patch && SURFACE_FITS.includes(patch.fit)) surface.fit = patch.fit;
+    if ('gradient' in patch) {
+      if (patch.gradient === null || patch.gradient === '') surface.gradient = null;
+      else if (typeof patch.gradient === 'string' && findGradient(patch.gradient)) surface.gradient = patch.gradient;
+    }
     if ('color' in patch) {
       const hex = normalizeHex(patch.color);
       if (hex) surface.color = hex;
@@ -788,6 +832,21 @@ export class Customizer {
     if ('strength' in patch && Number.isFinite(Number(patch.strength))) {
       surface.strength = Math.min(1, Math.max(0, Number(patch.strength)));
     }
+    if ('pattern' in patch && PATTERN_IDS.includes(patch.pattern)) surface.pattern = patch.pattern;
+    if ('patternColor' in patch) {
+      const hex = normalizeHex(patch.patternColor);
+      if (hex) surface.patternColor = hex;
+    }
+    if ('patternSize' in patch && Number.isFinite(Number(patch.patternSize))) {
+      surface.patternSize = Math.round(Math.min(MAX_PATTERN_SIZE, Math.max(MIN_PATTERN_SIZE, Number(patch.patternSize))));
+    }
+    if ('patternOpacity' in patch && Number.isFinite(Number(patch.patternOpacity))) {
+      surface.patternOpacity = Math.min(1, Math.max(0, Number(patch.patternOpacity)));
+    }
+    if ('grain' in patch && Number.isFinite(Number(patch.grain))) {
+      surface.grain = Math.min(MAX_GRAIN, Math.max(0, Number(patch.grain)));
+    }
+    if ('animatedGradient' in patch) surface.animatedGradient = Boolean(patch.animatedGradient);
     if ('radius' in patch && Number.isFinite(Number(patch.radius))) {
       surface.radius = Math.round(Math.min(64, Math.max(0, Number(patch.radius))));
     }
@@ -838,6 +897,9 @@ export class Customizer {
       width: info.width,
       height: info.height,
     };
+    // An uploaded picture replaces the gradient fill so the result is visible immediately;
+    // removing the picture later falls back to the colour (or the user can pick a gradient).
+    surface.gradient = null;
     surface.updatedAt = Date.now();
     this.message = { type: 'success', text: `Картинка для фона «${surface.name}» установлена.` };
     this._applySurfaces();
@@ -869,10 +931,19 @@ export class Customizer {
     const surface = this._findSurface(id);
     if (!surface) return;
     surface.fit = 'cover';
-    surface.color = '#000000';
-    surface.strength = 0.35;
+    // Without an uploaded picture the default look is the Aurora gradient; with a picture
+    // the picture stays visible and the gradient is cleared.
+    surface.gradient = surface.meta ? null : 'aurora';
+    surface.color = '#2563eb';
+    surface.strength = 0;
     surface.blur = 0;
     surface.radius = 0;
+    surface.pattern = 'none';
+    surface.patternColor = '#ffffff';
+    surface.patternSize = DEFAULT_PATTERN_SIZE;
+    surface.patternOpacity = DEFAULT_PATTERN_OPACITY;
+    surface.grain = 0;
+    surface.animatedGradient = false;
     surface.enabled = true;
     surface.updatedAt = Date.now();
     this._refreshSurfaceBlur(id).catch(() => {});

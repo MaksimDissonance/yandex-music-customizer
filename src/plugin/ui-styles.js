@@ -1249,6 +1249,96 @@ svg { display: block; flex: none; }
 .steps li { margin-bottom: 3px; }
 .steps li::marker { color: var(--u-accent-soft-ink); font-weight: 700; }
 
+/* ---------- Gradients, patterns and grain pickers ---------- */
+
+.editor-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.editor-top .back-btn { margin-bottom: 0; }
+.decor-block { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--u-border); }
+.decor-sub { margin-top: 10px; }
+.decor-sub .range-row, .decor-block .range-row { margin-top: 10px; }
+
+.grad-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.grad-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 4px 6px;
+  border: 1px solid var(--u-border);
+  border-radius: 14px;
+  background: var(--u-surface);
+  color: var(--u-ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: var(--u-shadow-soft);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.grad-card:hover { border-color: var(--u-ink); transform: translateY(-1px); }
+.grad-card:active { transform: scale(0.98); }
+.grad-card.is-active { border-color: var(--u-accent); box-shadow: 0 0 0 3px var(--u-accent-soft); }
+.grad-swatch {
+  display: block;
+  width: 100%;
+  height: 46px;
+  border-radius: 10px;
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.grad-swatch-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: repeating-linear-gradient(135deg, var(--u-surface-2) 0 6px, transparent 6px 12px);
+  color: var(--u-muted);
+}
+.grad-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+
+.pattern-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.pattern-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px 5px;
+  border: 1px solid var(--u-border);
+  border-radius: 12px;
+  background: var(--u-surface);
+  color: var(--u-ink);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: var(--u-shadow-soft);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.pattern-card:hover { border-color: var(--u-ink); transform: translateY(-1px); }
+.pattern-card:active { transform: scale(0.97); }
+.pattern-card.is-active { border-color: var(--u-accent); box-shadow: 0 0 0 3px var(--u-accent-soft); }
+.pattern-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+  border-radius: 8px;
+  background-color: #0f172a;
+  background-size: auto;
+  color: var(--u-muted);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.pattern-name { display: block; }
+
+.decor-color-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 10px 0 2px; }
+.decor-color-label { font-size: 11.5px; font-weight: 650; color: var(--u-muted); margin-right: 1px; }
+.swatches-inline { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.swatch-sm { width: 22px; height: 22px; }
+
 /* ---------- Move elements ---------- */
 
 .move-coords {

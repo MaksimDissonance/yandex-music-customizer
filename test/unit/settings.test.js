@@ -29,6 +29,13 @@ test('defaults match the agreed shape', () => {
     meta: null,
     tracks: [],
     surfaces: [],
+    gradient: null,
+    pattern: 'none',
+    patternColor: '#ffffff',
+    patternSize: 28,
+    patternOpacity: 0.22,
+    grain: 0,
+    animatedGradient: false,
   });
   assert.deepEqual(d.hide, { entries: [] });
   assert.deepEqual(d.move, { entries: [] });
@@ -113,6 +120,63 @@ test('background source validates, defaults to cover per track, and migrates old
   // Old saved settings without `source` but with a global image keep using that image.
   assert.equal(normalizeSettings({ background: { meta } }).background.source, 'custom');
   assert.equal(normalizeSettings({ background: { source: 'cover', meta } }).background.source, 'cover');
+});
+
+test('decor fields are validated and clamped for app background and surfaces', () => {
+  const n = normalizeSettings({
+    background: {
+      gradient: 'sunset',
+      pattern: 'stars',
+      patternColor: '#ABC',
+      patternSize: 500,
+      patternOpacity: 9,
+      grain: 9,
+      animatedGradient: true,
+    },
+    background2: {},
+  });
+  assert.equal(n.background.gradient, 'sunset');
+  assert.equal(n.background.pattern, 'stars');
+  assert.equal(n.background.patternColor, '#aabbcc');
+  assert.equal(n.background.patternSize, 96);
+  assert.equal(n.background.patternOpacity, 1);
+  assert.equal(n.background.grain, 0.5);
+  assert.equal(n.background.animatedGradient, true);
+
+  const bad = normalizeSettings({
+    background: { gradient: 'nope', pattern: 'snake', patternColor: 'zzz', patternSize: -5, patternOpacity: -1, grain: -2, animatedGradient: 'yes' },
+    backgroundGradient: 'aurora',
+  });
+  assert.equal(bad.background.gradient, null);
+  assert.equal(bad.background.pattern, 'none');
+  assert.equal(bad.background.patternColor, '#ffffff');
+  assert.equal(bad.background.patternSize, 8);
+  assert.equal(bad.background.patternOpacity, 0);
+  assert.equal(bad.background.grain, 0);
+  assert.equal(bad.background.animatedGradient, false);
+
+  const surfaces = normalizeSettings({
+    background: {
+      surfaces: [
+        { id: 's', selector: 'main', gradient: 'ocean', pattern: 'grid', patternColor: '#fff', patternSize: 40, patternOpacity: 0.5, grain: 0.2, animatedGradient: true },
+        { id: 's2', selector: 'aside', gradient: 'bad', pattern: 'bad', patternSize: 'x', patternOpacity: 'x', grain: 'x' },
+      ],
+    },
+  }).background.surfaces;
+  assert.equal(surfaces[0].gradient, 'ocean');
+  assert.equal(surfaces[0].pattern, 'grid');
+  assert.equal(surfaces[0].patternColor, '#ffffff');
+  assert.equal(surfaces[0].patternSize, 40);
+  assert.equal(surfaces[0].patternOpacity, 0.5);
+  assert.equal(surfaces[0].grain, 0.2);
+  assert.equal(surfaces[0].animatedGradient, true);
+  assert.equal(surfaces[1].gradient, null);
+  assert.equal(surfaces[1].pattern, 'none');
+  assert.equal(surfaces[1].patternColor, '#ffffff');
+  assert.equal(surfaces[1].patternSize, 28);
+  assert.equal(surfaces[1].patternOpacity, 0.22);
+  assert.equal(surfaces[1].grain, 0);
+  assert.equal(surfaces[1].animatedGradient, false);
 });
 
 test('per-track background metadata is sanitized, deduplicated and capped at 200', () => {
