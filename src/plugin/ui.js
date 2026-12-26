@@ -5,7 +5,7 @@ import { UI_THEMES, UI_DESIGNS, UI_SHAPES, UI_DENSITIES } from './ui-theme.js';
 const TAB_DEFS = [
   { id: 'theme', label: 'Тема', icon: 'palette' },
   { id: 'background', label: 'Фон', icon: 'image' },
-  { id: 'buttons', label: 'Кнопки', icon: 'crosshair' },
+  { id: 'buttons', label: 'Элементы', icon: 'crosshair' },
   { id: 'view', label: 'Вид', icon: 'layout' },
 ];
 
@@ -31,6 +31,8 @@ const ICON_PATHS = {
   reset: '<path d="M4 4v5h5M4.6 9a8 8 0 1 1 .4 7.5"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.2v.1"/>',
   layout: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M3 10h18M9 10v10"/>',
+  move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
 };
 
 export function esc(value) {
@@ -117,6 +119,99 @@ function toggleRow({ dataAttr, key, label, sub, checked }) {
     <span class="toggle-text"><span class="toggle-label">${esc(label)}</span><span class="toggle-sub">${esc(sub)}</span></span>
     <span class="switch"><input type="checkbox" ${dataAttr}="${key}"${checked ? ' checked' : ''}><span></span></span>
   </label>`;
+}
+
+function surfaceEditor(editing) {
+  const fits = [
+    ['cover', 'Заполнить'],
+    ['contain', 'Вписать'],
+    ['stretch', 'Растянуть'],
+  ].map(([value, label]) => `<button type="button" class="seg${editing.fit === value ? ' is-active' : ''}" data-action="surface-fit" data-fit="${value}" aria-pressed="${editing.fit === value}">${label}</button>`).join('');
+  const dropzone = editing.hasImage
+    ? `<img class="bg-preview" data-surface-preview src="${esc(editing.imageUrl)}" alt="Фон элемента">
+       <span class="dropzone-badge">${esc(editing.meta?.name ?? 'Картинка')} · нажми, чтобы заменить</span>`
+    : `<span class="dropzone-icon">${icon('upload', 20)}</span>
+       <span class="dropzone-title">Загрузить картинку</span>
+       <span class="dropzone-sub">PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+
+  return `<div class="surface-editor" data-surface-editor data-surface-id="${esc(editing.id)}">
+      <div class="surface-editor-head">
+        <input class="surface-name-input" type="text" data-surface-name value="${esc(editing.name)}" maxlength="80" aria-label="Название фона" placeholder="Название фона">
+        <button type="button" class="icon-btn" data-action="surface-editor-close" aria-label="Закрыть редактор" title="Готово">${icon('x', 16)}</button>
+      </div>
+      <div class="entry-selector surface-editor-selector" title="${esc(editing.selector)}">${esc(editing.selector)}</div>
+      <div class="dropzone surface-dropzone${editing.hasImage ? ' has-image' : ''}" data-surface-dropzone data-action="surface-pick-file" role="button" tabindex="0" aria-label="Выбрать картинку для фона элемента">${dropzone}</div>
+      ${editing.hasImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="surface-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="surface-remove-image">Убрать картинку</button></div>' : ''}
+      <input class="file-input" data-surface-file-input data-surface-id="${esc(editing.id)}" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
+      <p class="hint" style="margin-top:9px">Без картинки фон заливается цветом ниже; при нулевой силе — становится прозрачным.</p>
+      <div class="color-row">
+        <span class="color-name">Цвет и тон</span>
+        <span class="color-picker"><input type="color" data-surface-color value="${esc(editing.color)}" aria-label="Цвет фона: выбрать"></span>
+        <input class="hex-input" type="text" data-surface-color-hex value="${esc(editing.color)}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Цвет фона: hex">
+      </div>
+      <div class="range-row">
+        <div class="range-head"><label class="range-label" for="ymc-surface-strength">Сила тона</label><span class="range-value" data-surface-value="strength">${Math.round(editing.strength * 100)}%</span></div>
+        <input id="ymc-surface-strength" type="range" min="0" max="1" step="0.05" value="${editing.strength}" data-surface-range="strength">
+      </div>
+      <div class="range-row">
+        <div class="range-head"><label class="range-label" for="ymc-surface-blur">Размытие</label><span class="range-value" data-surface-value="blur">${Math.round(editing.blur)} px</span></div>
+        <input id="ymc-surface-blur" type="range" min="0" max="30" step="1" value="${editing.blur}" data-surface-range="blur">
+      </div>
+      <div class="range-row">
+        <div class="range-head"><label class="range-label" for="ymc-surface-radius">Скругление</label><span class="range-value" data-surface-value="radius">${Math.round(editing.radius)} px</span></div>
+        <input id="ymc-surface-radius" type="range" min="0" max="48" step="1" value="${editing.radius}" data-surface-range="radius">
+      </div>
+      <div class="surface-editor-label">Как вписать</div>
+      <div class="segmented" role="group" aria-label="Заполнение фона элемента">${fits}</div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline btn-sm" data-action="surface-reset">Сбросить настройки</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="surface-editor-close">Готово</button>
+      </div>
+    </div>`;
+}
+
+function surfacesSection(s) {
+  const surfaces = s.surfaceViews ?? s.surfaces ?? [];
+  const presets = s.surfacePresets ?? [];
+  const editing = s.editingSurface ?? null;
+  const presetButtons = presets.map((preset) => {
+    const added = surfaces.some((item) => item.selector === preset.selector);
+    return `<button type="button" class="chip${added ? ' is-added' : ''}" data-action="surface-preset" data-preset="${esc(preset.id)}" title="${esc(preset.hint)}">${icon(added ? 'check' : 'plus', 12, 2.4)}<span>${esc(preset.name)}</span></button>`;
+  }).join('');
+  const rows = surfaces.map((item) => {
+    const active = editing && editing.id === item.id;
+    const thumb = item.thumbUrl
+      ? `<img class="surface-thumb" src="${esc(item.thumbUrl)}" alt="">`
+      : `<span class="surface-thumb surface-swatch" style="background:${esc(item.color)}"></span>`;
+    return `<div class="entry surface-entry${active ? ' is-active' : ''}${item.enabled ? '' : ' is-disabled'}" data-surface-entry data-surface-id="${esc(item.id)}">
+        ${thumb}
+        <button type="button" class="surface-main" data-action="surface-edit" data-surface-id="${esc(item.id)}" title="Настроить фон">
+          <span class="entry-label" data-surface-label>${esc(item.name)}</span>
+          <span class="entry-selector">${esc(item.selector)}</span>
+        </button>
+        <button type="button" class="entry-btn" data-action="surface-toggle" data-surface-id="${esc(item.id)}" aria-label="${item.enabled ? 'Выключить фон' : 'Включить фон'}" title="${item.enabled ? 'Выключить' : 'Включить'}">${icon(item.enabled ? 'eye' : 'eyeOff', 15)}</button>
+        <button type="button" class="entry-btn danger" data-action="surface-delete" data-surface-id="${esc(item.id)}" aria-label="Удалить фон" title="Удалить">${icon('trash', 15)}</button>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="section" data-surfaces-section>
+      <div class="section-head">
+        <h3 class="section-title">Свои фоны элементов</h3>
+        ${surfaces.length ? `<span class="count-chip">${surfaces.length}</span>` : ''}
+      </div>
+      <p class="hint" style="margin-bottom:9px">Каждый фон приложения настраивается отдельно: своя картинка или цвет, вписывание, размытие и скругление. Добавь готовый фон или выбери любой фон на экране.</p>
+      <div class="chips" role="group" aria-label="Готовые фоны">${presetButtons}</div>
+      <button type="button" class="pick-cta pick-cta-compact" data-action="surface-pick">
+        <span class="pick-cta-icon">${icon('crosshair', 18)}</span>
+        <span class="pick-cta-text">
+          <span class="pick-cta-title">Выбрать фон на экране</span>
+          <span class="pick-cta-sub">Кликни по любой панели или подложке — её фон станет настраиваемым</span>
+        </span>
+      </button>
+      ${surfaces.length ? `<div class="entries surface-list">${rows}</div>` : '<div class="empty">Пока своих фонов нет. Добавь готовый фон или выбери фон на экране.</div>'}
+      ${editing ? surfaceEditor(editing) : ''}
+    </div>`;
 }
 
 function backgroundTab(s) {
@@ -227,6 +322,7 @@ function backgroundTab(s) {
       ${nowPlaying}
     </div>
     ${customSections}
+    ${surfacesSection(s)}
     <div class="section">
       <h3 class="section-title">Где показывать</h3>
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Заменить цвет, который берётся из обложки', checked: bg.showInPlayer })}
@@ -252,6 +348,7 @@ function backgroundTab(s) {
 
 function buttonsTab(s) {
   const entries = s.entries ?? [];
+  const moves = s.moveEntries ?? [];
   const list = entries.length
     ? `<div class="entries">${entries.map((entry) => `
         <div class="entry${entry.enabled ? '' : ' is-disabled'}" data-entry-id="${esc(entry.id)}">
@@ -264,9 +361,23 @@ function buttonsTab(s) {
         </div>`).join('')}</div>`
     : '<div class="empty">Пока ничего не скрыто.<br>Выбери кнопку выше — она появится здесь, и её можно будет вернуть.</div>';
 
+  const moveRows = moves.length
+    ? `<div class="entries">${moves.map((entry) => `
+        <div class="entry move-entry" data-move-entry data-move-id="${esc(entry.id)}">
+          <div class="entry-info">
+            <div class="entry-label">${esc(entry.label)}</div>
+            <div class="entry-selector" title="${esc(entry.selector)}">${esc(entry.selector)}</div>
+          </div>
+          <span class="move-coords" data-move-coords title="Смещение по X и Y">${Math.round(entry.dx)}, ${Math.round(entry.dy)}</span>
+          <button type="button" class="entry-btn" data-action="move-edit" data-move-id="${esc(entry.id)}" aria-label="Двигать элемент" title="Двигать">${icon('move', 15)}</button>
+          <button type="button" class="entry-btn" data-action="move-reset" data-move-id="${esc(entry.id)}" aria-label="Сбросить положение" title="Сбросить">${icon('reset', 15)}</button>
+          <button type="button" class="entry-btn danger" data-action="move-delete" data-move-id="${esc(entry.id)}" aria-label="Удалить перемещение" title="Удалить">${icon('trash', 15)}</button>
+        </div>`).join('')}</div>`
+    : '<div class="empty">Пока ничего не двигали.<br>Выбери элемент — его можно перетащить мышью или сдвинуть стрелками.</div>';
+
   return `
     <div class="section">
-      <h3 class="section-title">Скрыть кнопку</h3>
+      <h3 class="section-title">Скрыть элемент</h3>
       <button type="button" class="pick-cta" data-action="pick-start">
         <span class="pick-cta-icon">${icon('crosshair', 18)}</span>
         <span class="pick-cta-text">
@@ -282,6 +393,24 @@ function buttonsTab(s) {
         ${entries.length ? '<button type="button" class="link-btn" data-action="clear-entries">Очистить всё</button>' : ''}
       </div>
       ${list}
+    </div>
+    <div class="section">
+      <h3 class="section-title">Двигать элемент</h3>
+      <button type="button" class="pick-cta pick-cta-alt" data-action="move-pick">
+        <span class="pick-cta-icon">${icon('move', 18)}</span>
+        <span class="pick-cta-text">
+          <span class="pick-cta-title">Выбрать элемент</span>
+          <span class="pick-cta-sub">Кликни по нему — потом перетаскивай мышью или сдвигай стрелками</span>
+        </span>
+      </button>
+      <p class="hint">Подойдут кнопки, иконки, блоки и целые панели. <span class="kbd">Enter</span> — сохранить, <span class="kbd">Esc</span> — отмена, <span class="kbd">Shift</span> + стрелки — шаг 10 px.</p>
+    </div>
+    <div class="section">
+      <div class="section-head">
+        <h3 class="section-title">Перемещённые элементы</h3>
+        ${moves.length ? `<span class="count-chip">${moves.length}</span>` : ''}
+      </div>
+      ${moveRows}
     </div>`;
 }
 
@@ -418,13 +547,34 @@ export function createUi(app) {
           <span class="foot-version">v${esc(state.version)}</span>
         </footer>
       </aside>
-      ${state.picking ? `<div class="pick-hint" data-pick-hint>${icon('crosshair', 16)}<span>Кликни по кнопке, чтобы скрыть её</span><span class="kbd">Esc</span></div>` : ''}
+      ${state.moving ? `<div class="move-bar" data-move-bar>
+        <span class="move-bar-icon">${icon('move', 16)}</span>
+        <span class="move-bar-text">
+          <strong class="move-bar-label">${esc(state.moving.label)}</strong>
+          <span class="move-bar-readout" data-move-readout>${Math.round(state.moving.dx)}, ${Math.round(state.moving.dy)}</span>
+        </span>
+        <button type="button" class="move-bar-btn" data-action="move-zero" title="Вернуть на место">${icon('reset', 14)}<span>Сброс</span></button>
+        <button type="button" class="move-bar-btn" data-action="move-cancel" title="Отмена (Esc)">Отмена</button>
+        <button type="button" class="move-bar-btn primary" data-action="move-commit" title="Сохранить (Enter)">${icon('check', 14)}<span>Готово</span></button>
+      </div>` : ''}
+      ${state.picking ? `<div class="pick-hint" data-pick-hint>${icon('crosshair', 16)}<span>${esc(state.pickHint || 'Кликни по кнопке, чтобы скрыть её')}</span><span class="kbd">Esc</span></div>` : ''}
       <div class="pick-box" data-pick-box></div>`;
+    applyPickerHighlight();
   }
 
+  let lastHighlight = null;
+
+  // Re-rendering replaces the shadow DOM; remember the last highlight so a drag/nudge
+  // keeps its outline until the picker reports a new hover.
   function setPickerHighlight(rect) {
+    lastHighlight = rect ?? null;
+    applyPickerHighlight();
+  }
+
+  function applyPickerHighlight() {
     const box = shadow.querySelector('[data-pick-box]');
     if (!box) return;
+    const rect = lastHighlight;
     if (!rect) {
       box.style.display = 'none';
       return;
@@ -436,9 +586,24 @@ export function createUi(app) {
     box.style.height = `${Math.max(0, Math.round(rect.height ?? 0))}px`;
   }
 
+  function updateMoveBar() {
+    const moving = app.getViewState().moving;
+    const readout = shadow.querySelector('[data-move-readout]');
+    if (readout && moving) readout.textContent = `${Math.round(moving.dx)}, ${Math.round(moving.dy)}`;
+  }
+
   function triggerFileInput(kind = 'global') {
-    const input = shadow.querySelector(kind === 'track' ? '[data-track-file-input]' : '[data-file-input]');
+    const selector = kind === 'track'
+      ? '[data-track-file-input]'
+      : kind === 'surface'
+        ? '[data-surface-file-input]'
+        : '[data-file-input]';
+    const input = shadow.querySelector(selector);
     if (input) input.click();
+  }
+
+  function currentEditorId(target) {
+    return target?.closest?.('[data-surface-editor]')?.dataset.surfaceId ?? null;
   }
 
   function handleClick(event) {
@@ -460,10 +625,36 @@ export function createUi(app) {
       case 'track-bg-remove': app.removeTrackBackground(app.getViewState().track?.key); break;
       case 'track-bg-delete': app.removeTrackBackground(target.dataset.trackKey); break;
       case 'fit': app.setBackgroundOption({ fit: target.dataset.fit }); break;
+      case 'surface-preset': app.addSurfacePreset(target.dataset.preset); break;
+      case 'surface-pick': app.startSurfacePick(); break;
+      case 'surface-edit': app.openSurfaceEditor(target.dataset.surfaceId); break;
+      case 'surface-toggle': {
+        const surface = app.getViewState().surfaceViews?.find((item) => item.id === target.dataset.surfaceId);
+        if (surface) app.setSurfaceOption(surface.id, { enabled: !surface.enabled });
+        break;
+      }
+      case 'surface-delete': app.removeSurface(target.dataset.surfaceId); break;
+      case 'surface-editor-close': app.closeSurfaceEditor(); break;
+      case 'surface-reset': app.resetSurface(currentEditorId(target)); break;
+      case 'surface-remove-image': app.removeSurfaceImage(currentEditorId(target)); break;
+      case 'surface-pick-file':
+      case 'surface-replace': triggerFileInput('surface'); break;
+      case 'surface-fit': {
+        const id = currentEditorId(target);
+        if (id) app.setSurfaceOption(id, { fit: target.dataset.fit });
+        break;
+      }
       case 'pick-start': app.startPicking(); break;
       case 'entry-toggle': app.toggleEntry(target.dataset.entryId); break;
       case 'entry-delete': app.removeEntry(target.dataset.entryId); break;
       case 'clear-entries': app.clearEntries(); break;
+      case 'move-pick': app.startMovePick(); break;
+      case 'move-edit': app.startMovePick(target.dataset.moveId); break;
+      case 'move-reset': app.resetMove(target.dataset.moveId); break;
+      case 'move-delete': app.removeMove(target.dataset.moveId); break;
+      case 'move-commit': app.commitMove(); break;
+      case 'move-cancel': app.cancelMove(); break;
+      case 'move-zero': app.zeroMove(); break;
       case 'ui-theme': app.setUiOption('theme', target.dataset.uiTheme); break;
       case 'ui-design': app.setUiOption('design', target.dataset.uiDesign); break;
       case 'ui-shape': app.setUiOption('shape', target.dataset.uiShape); break;
@@ -493,6 +684,25 @@ export function createUi(app) {
         const hex = target.closest('.color-row')?.querySelector('[data-ui-accent-hex]');
         if (hex) hex.value = state.ui.accent ?? state.uiAccent ?? target.value;
       }
+      return;
+    }
+    if (target.matches?.('input[data-surface-color]')) {
+      const id = currentEditorId(target);
+      if (id && app.setSurfaceOption(id, { color: target.value }, { rerender: false })) {
+        const hex = target.closest('.color-row')?.querySelector('[data-surface-color-hex]');
+        const color = app.getViewState().editingSurface?.color ?? target.value;
+        if (hex) hex.value = color;
+      }
+      return;
+    }
+    if (target.matches?.('input[data-surface-range]')) {
+      const key = target.dataset.surfaceRange;
+      const id = currentEditorId(target);
+      if (!id) return;
+      const num = Number(target.value);
+      const label = target.closest('.range-row')?.querySelector('[data-surface-value]');
+      if (label) label.textContent = key === 'strength' ? `${Math.round(num * 100)}%` : `${Math.round(num)} px`;
+      app.setSurfaceOption(id, { [key]: num }, { rerender: false });
       return;
     }
     if (target.matches?.('input[data-range]')) {
@@ -537,6 +747,42 @@ export function createUi(app) {
       app.setBackgroundOption({ [target.dataset.bg]: target.checked });
       return;
     }
+    if (target.matches?.('input[data-surface-color-hex]')) {
+      const id = currentEditorId(target);
+      if (id) app.setSurfaceOption(id, { color: target.value }, { rerender: false });
+      const color = app.getViewState().editingSurface?.color ?? '';
+      if (color) {
+        target.value = color;
+        const picker = target.closest('.color-row')?.querySelector('[data-surface-color]');
+        if (picker) picker.value = color;
+      }
+      return;
+    }
+    if (target.matches?.('input[data-surface-name]')) {
+      const id = currentEditorId(target);
+      if (!id) return;
+      app.setSurfaceOption(id, { name: target.value }, { rerender: false });
+      const surface = app.getViewState().surfaceViews?.find((item) => item.id === id);
+      if (surface) {
+        target.value = surface.name;
+        const label = shadow.querySelector(`[data-surface-entry][data-surface-id="${id}"] [data-surface-label]`);
+        if (label) label.textContent = surface.name;
+      }
+      return;
+    }
+    if (target.matches?.('input[data-surface-range]')) {
+      const key = target.dataset.surfaceRange;
+      const id = currentEditorId(target);
+      if (id) app.setSurfaceOption(id, { [key]: Number(target.value) }, { rerender: false });
+      return;
+    }
+    if (target.matches?.('input[data-surface-file-input]')) {
+      const file = target.files?.[0];
+      const id = target.dataset.surfaceId;
+      target.value = '';
+      if (file && id) app.setSurfaceFile(id, file);
+      return;
+    }
     if (target.matches?.('input[data-range]')) {
       const key = target.dataset.range;
       app.setBackgroundOption({ [key]: Number(target.value) }, { rerender: false });
@@ -567,6 +813,11 @@ export function createUi(app) {
       target.blur();
       return;
     }
+    if (target.matches?.('[data-surface-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      triggerFileInput('surface');
+      return;
+    }
     if (target.matches?.('[data-track-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       triggerFileInput('track');
@@ -579,7 +830,7 @@ export function createUi(app) {
   }
 
   function handleDragOver(event) {
-    const zone = event.target?.closest?.('[data-dropzone]');
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
     if (!zone) return;
     event.preventDefault();
     event.stopPropagation();
@@ -588,18 +839,24 @@ export function createUi(app) {
   }
 
   function handleDragLeave(event) {
-    const zone = event.target?.closest?.('[data-dropzone]');
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
     if (zone) zone.classList.remove('is-dragover');
   }
 
   function handleDrop(event) {
-    const zone = event.target?.closest?.('[data-dropzone]');
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
     if (!zone) return;
     event.preventDefault();
     event.stopPropagation();
     zone.classList.remove('is-dragover');
     const file = event.dataTransfer?.files?.[0];
-    if (file) app.setBackgroundFile(file);
+    if (!file) return;
+    if (zone.matches('[data-surface-dropzone]')) {
+      const id = currentEditorId(zone);
+      if (id) app.setSurfaceFile(id, file);
+      return;
+    }
+    app.setBackgroundFile(file);
   }
 
   listen(shadow, 'click', handleClick);
@@ -633,5 +890,5 @@ export function createUi(app) {
     if (app.hostElement === host) app.hostElement = null;
   }
 
-  return { render, destroy, syncAppearance, setPickerHighlight, getShadowRoot: () => shadow };
+  return { render, destroy, syncAppearance, setPickerHighlight, updateMoveBar, getShadowRoot: () => shadow };
 }

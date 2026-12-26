@@ -1,5 +1,12 @@
 import { PRESETS, DEFAULT_CUSTOM_COLORS, findPreset, normalizeHex } from './theme.js';
 import { UI_THEME_IDS, UI_DESIGN_IDS, UI_SHAPE_IDS, UI_DENSITY_IDS } from './ui-theme.js';
+import {
+  MAX_SURFACES,
+  MAX_MOVE_ENTRIES,
+  SURFACE_FITS,
+  MAX_SURFACE_BLUR,
+  MAX_SURFACE_RADIUS,
+} from './surfaces.js';
 
 export const SETTINGS_KEY = 'ymc.settings.v1';
 export const SETTINGS_VERSION = 1;
@@ -34,8 +41,10 @@ export function createDefaultSettings() {
       blur: 0,
       meta: null,
       tracks: [],
+      surfaces: [],
     },
     hide: { entries: [] },
+    move: { entries: [] },
     ui: {
       showTrigger: true,
       theme: 'clean-blue',
@@ -119,6 +128,64 @@ function normalizeTrackBackgrounds(rawTracks) {
   return out;
 }
 
+function normalizeSurfaces(rawSurfaces) {
+  if (!Array.isArray(rawSurfaces)) return [];
+  const out = [];
+  const seenSelectors = new Set();
+  const seenIds = new Set();
+  for (const entry of rawSurfaces) {
+    if (out.length >= MAX_SURFACES) break;
+    if (!isObject(entry) || !isSafeSelector(entry.selector)) continue;
+    const selector = entry.selector.trim();
+    if (seenSelectors.has(selector)) continue;
+    seenSelectors.add(selector);
+    let id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim().slice(0, 80) : newId();
+    if (seenIds.has(id)) {
+      id = newId();
+      if (seenIds.has(id)) continue;
+    }
+    seenIds.add(id);
+    const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 80) : 'Фон';
+    const updatedAt = Number.isFinite(entry.updatedAt) && entry.updatedAt > 0 ? Math.round(entry.updatedAt) : Date.now();
+    out.push({
+      id,
+      name,
+      selector,
+      fit: typeof entry.fit === 'string' && SURFACE_FITS.includes(entry.fit) ? entry.fit : 'cover',
+      color: normalizeHex(entry.color) ?? '#000000',
+      strength: Number.isFinite(entry.strength) ? clamp(entry.strength, 0, 1) : 0.35,
+      blur: Number.isFinite(entry.blur) ? Math.round(clamp(entry.blur, 0, MAX_SURFACE_BLUR)) : 0,
+      radius: Number.isFinite(entry.radius) ? Math.round(clamp(entry.radius, 0, MAX_SURFACE_RADIUS)) : 0,
+      enabled: entry.enabled !== false,
+      meta: normalizeMeta(entry.meta),
+      updatedAt,
+    });
+  }
+  return out;
+}
+
+function normalizeMoveEntries(rawEntries) {
+  if (!Array.isArray(rawEntries)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of rawEntries) {
+    if (out.length >= MAX_MOVE_ENTRIES) break;
+    if (!isObject(entry) || !isSafeSelector(entry.selector)) continue;
+    const selector = entry.selector.trim();
+    if (seen.has(selector)) continue;
+    seen.add(selector);
+    const label = typeof entry.label === 'string' && entry.label.trim()
+      ? entry.label.trim().slice(0, 80)
+      : 'Элемент';
+    const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim().slice(0, 80) : newId();
+    const dx = Number.isFinite(entry.dx) ? Math.round(clamp(entry.dx, -3000, 3000)) : 0;
+    const dy = Number.isFinite(entry.dy) ? Math.round(clamp(entry.dy, -3000, 3000)) : 0;
+    const createdAt = Number.isFinite(entry.createdAt) && entry.createdAt > 0 ? Math.round(entry.createdAt) : Date.now();
+    out.push({ id, label, selector, dx, dy, enabled: entry.enabled !== false, createdAt });
+  }
+  return out;
+}
+
 function normalizeEntries(rawEntries) {
   if (!Array.isArray(rawEntries)) return [];
   const out = [];
@@ -173,10 +240,15 @@ export function normalizeSettings(raw) {
   if (rawBg.source === 'cover' || rawBg.source === 'custom') bg.source = rawBg.source;
   else if (bg.meta) bg.source = 'custom';
   bg.tracks = normalizeTrackBackgrounds(rawBg.tracks);
+  bg.surfaces = normalizeSurfaces(rawBg.surfaces);
 
   // Hidden elements
   const rawHide = isObject(raw.hide) ? raw.hide : {};
   defaults.hide.entries = normalizeEntries(rawHide.entries);
+
+  // Moved elements
+  const rawMove = isObject(raw.move) ? raw.move : {};
+  defaults.move.entries = normalizeMoveEntries(rawMove.entries);
 
   // UI appearance (customizer panel itself, independent from the Yandex Music theme)
   const rawUi = isObject(raw.ui) ? raw.ui : {};

@@ -23,6 +23,19 @@ import {
 import { readCurrentTrack } from './track.js';
 import { generateSelector, hiddenCss, inferLabel, isValidSelector, startPicker } from './hide.js';
 import {
+  MAX_SURFACES,
+  MAX_MOVE_ENTRIES,
+  SURFACE_FITS,
+  SURFACE_PRESETS,
+  findSurfacePreset,
+  moveCss,
+  movePreviewCss,
+  startSurfacePicker,
+  surfaceAssetKey,
+  surfaceBlurAssetKey,
+  surfacesCss,
+} from './surfaces.js';
+import {
   UI_THEME_IDS,
   UI_DESIGN_IDS,
   UI_SHAPE_IDS,
@@ -56,11 +69,21 @@ export class Customizer {
     this.version = deps.version ?? '1.0.0';
 
     this.settings = createDefaultSettings();
-    this.uiState = { panelOpen: false, picking: false, activeTab: 'theme' };
+    this.uiState = { panelOpen: false, picking: false, activeTab: 'theme', editingSurfaceId: null };
     this.message = null;
     this.ui = null;
     this.hostElement = null;
     this.backdrop = null;
+
+    // Per-surface custom backgrounds (blobs and object URLs by surface id)
+    this.surfaceRuntime = new Map();
+    this.surfaceBlurTokens = new Map();
+    // Element moving session
+    this.moveState = null;
+    this._moveDrag = null;
+    this._moveListeners = null;
+    this._suppressMoveClick = false;
+    this._pickMode = null;
 
     // Global (fallback) image
     this.imageBlob = null;
@@ -99,6 +122,7 @@ export class Customizer {
     this._ensureBackdrop();
     this._applyTheme();
     await this._loadBackgroundFromStorage();
+    await this._loadSurfacesFromStorage();
     // Start tracking the playing song immediately: the cover URL gives every song its own
     // background right away; the high-res cover blob and per-track image load asynchronously.
     this._beginTrack(this._readTrackSafe());
@@ -107,6 +131,8 @@ export class Customizer {
       console.error('[YMC] track assets failed', error);
     });
     this._applyHidden();
+    this._applySurfaces();
+    this._applyMoves();
     this.ui = createUi(this);
     this.ui.render();
     this.doc.addEventListener('keydown', this._onKeyDown, true);
@@ -120,16 +146,21 @@ export class Customizer {
     this._stopTrackTracking();
     this.pickerStop?.();
     this.pickerStop = null;
+    this._endMove();
     this.doc.removeEventListener('keydown', this._onKeyDown, true);
     this.doc.removeEventListener('dragover', this._onDragOver);
     this.doc.removeEventListener('drop', this._onDrop);
     this._revokeAllUrls();
+    this._clearAllSurfaceRuntime();
     this.ui?.destroy();
     this.ui = null;
     this.hostElement = null;
     this.doc.getElementById('ymc-theme')?.remove();
     this.doc.getElementById('ymc-bg')?.remove();
     this.doc.getElementById('ymc-hidden')?.remove();
+    this.doc.getElementById('ymc-surfaces')?.remove();
+    this.doc.getElementById('ymc-move')?.remove();
+    this.doc.getElementById('ymc-move-preview')?.remove();
     this.backdrop?.remove();
     this.backdrop = null;
     this.doc.documentElement.classList.remove('ymc-app-bg');
@@ -158,6 +189,23 @@ export class Customizer {
       track: this.track,
       trackImageUrl: this.trackImageUrl,
       backgroundTracks: bg.tracks,
+      surfaces: bg.surfaces,
+      surfaceViews: (bg.surfaces ?? []).map((item) => {
+        const runtime = this.surfaceRuntime.get(item.id);
+        return { ...item, hasImage: Boolean(runtime?.url), thumbUrl: runtime?.url ?? null };
+      }),
+      surfacePresets: SURFACE_PRESETS,
+      editingSurfaceId: this.uiState.editingSurfaceId,
+      editingSurface: this._editingSurfaceView(),
+      moveEntries: this.settings.move.entries,
+      moving: this.moveState ? {
+        phase: this.moveState.phase,
+        label: this.moveState.entry.label,
+        selector: this.moveState.entry.selector,
+        dx: this.moveState.dx,
+        dy: this.moveState.dy,
+      } : null,
+      pickHint: this._pickHintText(),
       imageUrl: this.imageUrl,
       entries: this.settings.hide.entries,
       showTrigger: this.settings.ui.showTrigger,
@@ -271,22 +319,35 @@ export class Customizer {
     this.blurToken += 1;
     this.pickerStop?.();
     this.pickerStop = null;
+    this._pickMode = null;
+    this._endMove();
     const oldTrackKeys = this.settings.background.tracks.map((item) => item.key);
+    const oldSurfaceIds = this.settings.background.surfaces.map((item) => item.id);
     this._clearEffectiveBlur();
     this._clearGlobalImage();
     this._clearTrackCustomImage();
+    this._clearAllSurfaceRuntime();
     this.settings = createDefaultSettings();
     this.uiState.picking = false;
     this.uiState.activeTab = 'theme';
+    this.uiState.editingSurfaceId = null;
     this.message = null;
     try {
       await deleteBackgroundBlob(this.idb);
-      await Promise.all(oldTrackKeys.map((key) => deleteAssetBlob(trackAssetKey(key), this.idb)));
+      await Promise.all([
+        ...oldTrackKeys.map((key) => deleteAssetBlob(trackAssetKey(key), this.idb)),
+        ...oldSurfaceIds.flatMap((id) => [
+          deleteAssetBlob(surfaceAssetKey(id), this.idb),
+          deleteAssetBlob(surfaceBlurAssetKey(id), this.idb),
+        ]),
+      ]);
     } catch {
       // There may be no stored blobs or IndexedDB may be unavailable; reset still proceeds.
     }
     this._applyTheme();
     this._applyHidden();
+    this._applySurfaces();
+    this._applyMoves();
     this._save();
     this.ui?.render();
   }
@@ -541,6 +602,404 @@ export class Customizer {
     }
   }
 
+  // ---------- Per-surface backgrounds (deep customization) ----------
+
+  _findSurface(id) {
+    return this.settings.background.surfaces.find((item) => item.id === id) ?? null;
+  }
+
+  _createSurface(name, selector) {
+    return {
+      id: this._newId(),
+      name,
+      selector,
+      fit: 'cover',
+      color: '#000000',
+      strength: 0.35,
+      blur: 0,
+      radius: 0,
+      enabled: true,
+      meta: null,
+      updatedAt: Date.now(),
+    };
+  }
+
+  _surfaceNameFor(el) {
+    const tag = String(el?.tagName || '').toLowerCase();
+    const attr = typeof el?.getAttribute === 'function' ? (el.getAttribute('aria-label') || el.getAttribute('title') || '') : '';
+    if (attr.trim()) return `Фон: ${attr.trim().slice(0, 60)}`;
+    if (tag === 'main') return 'Основная область';
+    if (tag === 'aside' || tag === 'nav') return 'Боковая панель';
+    if (tag === 'header') return 'Шапка';
+    if (tag === 'footer') return 'Подвал';
+    if (['div', 'section', 'article', 'ul', 'ol', 'form', 'span', 'p'].includes(tag)) return 'Свой фон';
+    const label = inferLabel(el);
+    if (label && label !== 'Элемент' && label.toLowerCase() !== tag) return `Фон: ${label.slice(0, 60)}`;
+    return 'Свой фон';
+  }
+
+  _editingSurfaceView() {
+    const id = this.uiState.editingSurfaceId;
+    if (!id) return null;
+    const surface = this._findSurface(id);
+    if (!surface) return null;
+    const runtime = this.surfaceRuntime.get(id);
+    const imageUrl = runtime?.url
+      ? ((surface.blur > 0 && runtime.blurredUrl && runtime.blurredFor === surface.blur) ? runtime.blurredUrl : runtime.url)
+      : null;
+    return { ...surface, hasImage: Boolean(imageUrl), imageUrl };
+  }
+
+  addSurfacePreset(presetId) {
+    const preset = findSurfacePreset(presetId);
+    if (!preset) return null;
+    const surfaces = this.settings.background.surfaces;
+    const existing = surfaces.find((item) => item.selector === preset.selector);
+    if (existing) {
+      this.uiState.editingSurfaceId = existing.id;
+      this.uiState.panelOpen = true;
+      this.uiState.activeTab = 'background';
+      this.message = null;
+      this.ui?.render();
+      return existing;
+    }
+    if (surfaces.length >= MAX_SURFACES) {
+      this._setError(`Достигнут лимит фонов (${MAX_SURFACES}). Удали что-нибудь из списка.`);
+      return null;
+    }
+    const surface = this._createSurface(preset.name, preset.selector);
+    surfaces.push(surface);
+    this.uiState.editingSurfaceId = surface.id;
+    this.uiState.panelOpen = true;
+    this.uiState.activeTab = 'background';
+    this.message = { type: 'success', text: `Фон «${preset.name}» добавлен. Загрузи картинку или выбери цвет.` };
+    this._applySurfaces();
+    this._save();
+    this.ui?.render();
+    return surface;
+  }
+
+  openSurfaceEditor(id) {
+    if (!this._findSurface(id)) return;
+    this.uiState.editingSurfaceId = id;
+    this.message = null;
+    this.ui?.render();
+  }
+
+  closeSurfaceEditor() {
+    this.uiState.editingSurfaceId = null;
+    this.message = null;
+    this.ui?.render();
+  }
+
+  startSurfacePick() {
+    if (this.uiState.picking) return;
+    this.message = null;
+    this._pickMode = 'surface';
+    this.uiState.picking = true;
+    this.uiState.panelOpen = false;
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+    this.pickerStop = startSurfacePicker({
+      doc: this.doc,
+      win: this.win,
+      ignore: (el) => this._isOwnElement(el),
+      onHover: (el) => this._handlePickerHover(el),
+      onPick: (el) => this._finishPick(el),
+      onCancel: () => this.cancelPicking(),
+    });
+  }
+
+  _finishSurfacePick(el) {
+    this._pickMode = null;
+    this.uiState.picking = false;
+    this.uiState.panelOpen = true;
+    this.uiState.activeTab = 'background';
+    try {
+      const selector = generateSelector(el, this.doc);
+      if (!isValidSelector(selector, this.doc)) throw new Error('Построенный CSS-селектор не прошёл проверку.');
+      const surfaces = this.settings.background.surfaces;
+      const existing = surfaces.find((item) => item.selector === selector);
+      if (existing) {
+        this.uiState.editingSurfaceId = existing.id;
+        this.message = { type: 'success', text: `Фон «${existing.name}» уже добавлен — можно менять настройки.` };
+      } else if (surfaces.length >= MAX_SURFACES) {
+        this.uiState.editingSurfaceId = null;
+        this.message = { type: 'error', text: `Достигнут лимит фонов (${MAX_SURFACES}). Удали что-нибудь из списка.` };
+      } else {
+        const surface = this._createSurface(this._surfaceNameFor(el), selector);
+        surfaces.push(surface);
+        this.uiState.editingSurfaceId = surface.id;
+        this.message = { type: 'success', text: `Фон «${surface.name}» добавлен. Загрузи картинку или выбери цвет.` };
+        this._applySurfaces();
+        this._save();
+      }
+    } catch (error) {
+      this.uiState.editingSurfaceId = null;
+      this.message = { type: 'error', text: 'Не удалось добавить фон для этого элемента. Попробуй другой.' };
+      console.error('[YMC] surface pick failed', error);
+    }
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+  }
+
+  setSurfaceOption(id, patch, { rerender = true } = {}) {
+    const surface = this._findSurface(id);
+    if (!surface || !patch || typeof patch !== 'object') return false;
+    let blurChanged = false;
+    if (typeof patch.name === 'string') {
+      const name = patch.name.trim().slice(0, 80);
+      if (name) surface.name = name;
+    }
+    if ('enabled' in patch) surface.enabled = Boolean(patch.enabled);
+    if ('fit' in patch && SURFACE_FITS.includes(patch.fit)) surface.fit = patch.fit;
+    if ('color' in patch) {
+      const hex = normalizeHex(patch.color);
+      if (hex) surface.color = hex;
+    }
+    if ('strength' in patch && Number.isFinite(Number(patch.strength))) {
+      surface.strength = Math.min(1, Math.max(0, Number(patch.strength)));
+    }
+    if ('radius' in patch && Number.isFinite(Number(patch.radius))) {
+      surface.radius = Math.round(Math.min(64, Math.max(0, Number(patch.radius))));
+    }
+    if ('blur' in patch && Number.isFinite(Number(patch.blur))) {
+      const nextBlur = Math.round(Math.min(30, Math.max(0, Number(patch.blur))));
+      if (nextBlur !== surface.blur) {
+        surface.blur = nextBlur;
+        blurChanged = true;
+      }
+    }
+    surface.updatedAt = Date.now();
+    this.message = null;
+    this._applySurfaces();
+    this._save();
+    if (blurChanged) {
+      this._refreshSurfaceBlur(id).catch((error) => console.error('[YMC] surface blur failed', error));
+    }
+    if (rerender) this.ui?.render();
+    return true;
+  }
+
+  async setSurfaceFile(id, file) {
+    const surface = this._findSurface(id);
+    if (!surface) return { ok: false, error: 'Фон не найден.' };
+    const prepared = await this._prepareImageFile(file);
+    if (!prepared.ok) return prepared;
+    const { info, storedBlob, file: sourceFile } = prepared;
+    try {
+      await saveAssetBlob(surfaceAssetKey(id), storedBlob, this.idb);
+    } catch {
+      const text = 'Не удалось сохранить картинку фона в профиле приложения.';
+      this._setError(text);
+      return { ok: false, error: text };
+    }
+    this._clearSurfaceRuntime(id, { keepBlurToken: true });
+    const runtime = {
+      blob: storedBlob,
+      url: this.createObjectURL(storedBlob),
+      blurredBlob: null,
+      blurredUrl: null,
+      blurredFor: null,
+    };
+    this.surfaceRuntime.set(id, runtime);
+    surface.meta = {
+      name: sourceFile.name || 'image',
+      type: sourceFile.type,
+      size: sourceFile.size,
+      width: info.width,
+      height: info.height,
+    };
+    surface.updatedAt = Date.now();
+    this.message = { type: 'success', text: `Картинка для фона «${surface.name}» установлена.` };
+    this._applySurfaces();
+    if (surface.blur > 0) await this._refreshSurfaceBlur(id);
+    this._save();
+    this.ui?.render();
+    return { ok: true };
+  }
+
+  async removeSurfaceImage(id) {
+    const surface = this._findSurface(id);
+    if (!surface) return;
+    this._clearSurfaceRuntime(id);
+    surface.meta = null;
+    surface.updatedAt = Date.now();
+    try {
+      await deleteAssetBlob(surfaceAssetKey(id), this.idb);
+      await deleteAssetBlob(surfaceBlurAssetKey(id), this.idb);
+    } catch {
+      // The image is already hidden in the UI; stale bytes will be overwritten or ignored.
+    }
+    this.message = { type: 'success', text: 'Картинка фона убрана.' };
+    this._applySurfaces();
+    this._save();
+    this.ui?.render();
+  }
+
+  resetSurface(id) {
+    const surface = this._findSurface(id);
+    if (!surface) return;
+    surface.fit = 'cover';
+    surface.color = '#000000';
+    surface.strength = 0.35;
+    surface.blur = 0;
+    surface.radius = 0;
+    surface.enabled = true;
+    surface.updatedAt = Date.now();
+    this._refreshSurfaceBlur(id).catch(() => {});
+    this.message = null;
+    this._applySurfaces();
+    this._save();
+    this.ui?.render();
+  }
+
+  async removeSurface(id) {
+    const surfaces = this.settings.background.surfaces;
+    if (!surfaces.some((item) => item.id === id)) return;
+    this.settings.background.surfaces = surfaces.filter((item) => item.id !== id);
+    if (this.uiState.editingSurfaceId === id) this.uiState.editingSurfaceId = null;
+    this._clearSurfaceRuntime(id);
+    this.message = null;
+    try {
+      await deleteAssetBlob(surfaceAssetKey(id), this.idb);
+      await deleteAssetBlob(surfaceBlurAssetKey(id), this.idb);
+    } catch {
+      // The entry is already removed from the list.
+    }
+    this._applySurfaces();
+    this._save();
+    this.ui?.render();
+  }
+
+  _clearSurfaceRuntime(id, { keepBlurToken = false } = {}) {
+    const runtime = this.surfaceRuntime.get(id);
+    if (runtime) {
+      if (runtime.url) this._safeRevoke(runtime.url);
+      if (runtime.blurredUrl) this._safeRevoke(runtime.blurredUrl);
+      this.surfaceRuntime.delete(id);
+    }
+    if (!keepBlurToken) this.surfaceBlurTokens.set(id, (this.surfaceBlurTokens.get(id) ?? 0) + 1);
+  }
+
+  _clearAllSurfaceRuntime() {
+    for (const id of [...this.surfaceRuntime.keys()]) this._clearSurfaceRuntime(id);
+    this.surfaceRuntime.clear();
+    this.surfaceBlurTokens.clear();
+  }
+
+  async _refreshSurfaceBlur(id) {
+    const surface = this._findSurface(id);
+    if (!surface) return;
+    const token = (this.surfaceBlurTokens.get(id) ?? 0) + 1;
+    this.surfaceBlurTokens.set(id, token);
+    const runtime = this.surfaceRuntime.get(id);
+    const blur = surface.blur;
+    if (!runtime?.blob || blur <= 0) {
+      if (runtime) {
+        if (runtime.blurredUrl) this._safeRevoke(runtime.blurredUrl);
+        runtime.blurredUrl = null;
+        runtime.blurredBlob = null;
+        runtime.blurredFor = null;
+      }
+      deleteAssetBlob(surfaceBlurAssetKey(id), this.idb).catch(() => {});
+      this._applySurfaces();
+      return;
+    }
+    if (runtime.blurredUrl && runtime.blurredFor === blur) {
+      this._applySurfaces();
+      return;
+    }
+    let blob = null;
+    try {
+      blob = await this.blurFactory(runtime.blob, blur);
+    } catch {
+      blob = null;
+    }
+    if (this.surfaceBlurTokens.get(id) !== token) return;
+    if (this.surfaceRuntime.get(id) !== runtime || this._findSurface(id)?.blur !== blur) return;
+    if (runtime.blurredUrl) this._safeRevoke(runtime.blurredUrl);
+    runtime.blurredBlob = blob ?? null;
+    runtime.blurredUrl = blob ? this.createObjectURL(blob) : null;
+    runtime.blurredFor = blob ? blur : null;
+    if (blob) saveAssetBlob(surfaceBlurAssetKey(id), blob, this.idb).catch(() => {});
+    else deleteAssetBlob(surfaceBlurAssetKey(id), this.idb).catch(() => {});
+    this._applySurfaces();
+  }
+
+  async _loadSurfacesFromStorage() {
+    const surfaces = this.settings.background.surfaces;
+    if (!surfaces.length) return;
+    let idbFailed = false;
+    let staleMeta = false;
+    const missingBlur = [];
+    await Promise.all(surfaces.map(async (surface) => {
+      if (!surface.meta) return;
+      let blob = null;
+      try {
+        blob = await loadAssetBlob(surfaceAssetKey(surface.id), this.idb);
+      } catch {
+        idbFailed = true;
+        return;
+      }
+      if (!blob) {
+        surface.meta = null;
+        staleMeta = true;
+        return;
+      }
+      const runtime = {
+        blob,
+        url: this.createObjectURL(blob),
+        blurredBlob: null,
+        blurredUrl: null,
+        blurredFor: null,
+      };
+      this.surfaceRuntime.set(surface.id, runtime);
+      if (surface.blur > 0) {
+        let blurred = null;
+        try {
+          blurred = await loadAssetBlob(surfaceBlurAssetKey(surface.id), this.idb);
+        } catch {
+          blurred = null;
+        }
+        if (this.surfaceRuntime.get(surface.id) !== runtime) return;
+        if (blurred) {
+          runtime.blurredBlob = blurred;
+          runtime.blurredUrl = this.createObjectURL(blurred);
+          runtime.blurredFor = surface.blur;
+        } else if (!idbFailed) {
+          missingBlur.push(surface.id);
+        }
+      }
+    }));
+    if (idbFailed) {
+      this.message = {
+        type: 'error',
+        text: 'Не удалось загрузить часть фонов из профиля. Они останутся сохранёнными и появятся после перезапуска приложения.',
+      };
+    }
+    for (const id of missingBlur) {
+      this._refreshSurfaceBlur(id).catch(() => {});
+    }
+    if (staleMeta) this._save();
+    this._applySurfaces();
+  }
+
+  _applySurfaces() {
+    const css = surfacesCss(this.settings.background.surfaces, this.surfaceRuntime, this.doc);
+    let style = this.doc.getElementById('ymc-surfaces');
+    if (!css) {
+      style?.remove();
+      return;
+    }
+    if (!style) {
+      style = this.doc.createElement('style');
+      style.id = 'ymc-surfaces';
+      this.doc.head.appendChild(style);
+    }
+    style.textContent = css;
+  }
+
   // ---------- Current track, per-track and cover backgrounds ----------
 
   _readTrackSafe() {
@@ -778,6 +1237,7 @@ export class Customizer {
   startPicking() {
     if (this.uiState.picking) return;
     this.message = null;
+    this._pickMode = 'hide';
     this.uiState.picking = true;
     this.uiState.panelOpen = false;
     this.ui?.setPickerHighlight(null);
@@ -793,13 +1253,19 @@ export class Customizer {
   }
 
   cancelPicking() {
+    const mode = this._pickMode;
+    if (mode === 'move') {
+      this.cancelMove();
+      return;
+    }
     const stop = this.pickerStop;
     this.pickerStop = null;
+    this._pickMode = null;
     stop?.();
     if (!this.uiState.picking && this.uiState.panelOpen) return;
     this.uiState.picking = false;
     this.uiState.panelOpen = true;
-    this.uiState.activeTab = 'buttons';
+    this.uiState.activeTab = mode === 'surface' ? 'background' : 'buttons';
     this.ui?.setPickerHighlight(null);
     this.ui?.render();
   }
@@ -860,6 +1326,16 @@ export class Customizer {
 
   _finishPick(el) {
     this.pickerStop = null;
+    const mode = this._pickMode;
+    this._pickMode = null;
+    if (mode === 'surface') {
+      this._finishSurfacePick(el);
+      return;
+    }
+    if (mode === 'move') {
+      this._finishMovePick(el);
+      return;
+    }
     try {
       const selector = generateSelector(el, this.doc);
       if (!isValidSelector(selector, this.doc)) {
@@ -897,6 +1373,327 @@ export class Customizer {
     }
     this.ui?.setPickerHighlight(null);
     this.ui?.render();
+  }
+
+  // ---------- Moving elements ----------
+
+  _pickHintText() {
+    if (this.moveState) return 'Перетаскивай элемент мышью или стрелками · Enter — сохранить · Esc — отмена';
+    if (this._pickMode === 'surface') return 'Кликни по фону или панели, чтобы настроить его';
+    if (this._pickMode === 'move') return 'Кликни по элементу, чтобы двигать его';
+    return 'Кликни по кнопке, чтобы скрыть её';
+  }
+
+  startMovePick(id = null) {
+    if (this.uiState.picking || this.moveState) return false;
+    this.message = null;
+    if (id) {
+      const entry = this.settings.move.entries.find((item) => item.id === id);
+      if (!entry) return false;
+      let el = null;
+      try {
+        el = this.doc.querySelector(entry.selector);
+      } catch {
+        el = null;
+      }
+      if (!el) {
+        this.uiState.panelOpen = true;
+        this.uiState.activeTab = 'buttons';
+        this._setError('Элемент не найден на этом экране. Открой экран, где он находится, и попробуй снова.');
+        return false;
+      }
+      this.uiState.activeTab = 'buttons';
+      this._beginMoveDrag(entry, el, true);
+      return true;
+    }
+    this._pickMode = 'move';
+    this.uiState.picking = true;
+    this.uiState.panelOpen = false;
+    this.uiState.activeTab = 'buttons';
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+    this.pickerStop = startPicker({
+      doc: this.doc,
+      win: this.win,
+      ignore: (el) => this._isOwnElement(el),
+      onHover: (el) => this._handlePickerHover(el),
+      onPick: (el) => this._finishPick(el),
+      onCancel: () => this.cancelPicking(),
+    });
+    return true;
+  }
+
+  _finishMovePick(el) {
+    this._pickMode = null;
+    try {
+      const selector = generateSelector(el, this.doc);
+      if (!isValidSelector(selector, this.doc)) throw new Error('Построенный CSS-селектор не прошёл проверку.');
+      const label = inferLabel(el);
+      const existing = this.settings.move.entries.find((item) => item.selector === selector) ?? null;
+      const entry = existing ?? {
+        id: this._newId(),
+        label,
+        selector,
+        dx: 0,
+        dy: 0,
+        enabled: true,
+        createdAt: Date.now(),
+      };
+      this._beginMoveDrag(entry, el, Boolean(existing));
+    } catch (error) {
+      this.uiState.picking = false;
+      this.uiState.panelOpen = true;
+      this.uiState.activeTab = 'buttons';
+      this.message = { type: 'error', text: 'Не удалось выбрать элемент для перемещения. Попробуй другой.' };
+      console.error('[YMC] move pick failed', error);
+      this.ui?.setPickerHighlight(null);
+      this.ui?.render();
+    }
+  }
+
+  _beginMoveDrag(entry, el, existing) {
+    this.moveState = {
+      phase: 'drag',
+      entry: { ...entry },
+      el,
+      dx: Number.isFinite(entry.dx) ? entry.dx : 0,
+      dy: Number.isFinite(entry.dy) ? entry.dy : 0,
+      existing: Boolean(existing),
+      moved: false,
+    };
+    this._moveDrag = null;
+    this._suppressMoveClick = false;
+    this.uiState.picking = true;
+    this.uiState.panelOpen = false;
+    this.uiState.activeTab = 'buttons';
+    this._updateMovePreview();
+    try {
+      const rect = el.getBoundingClientRect();
+      this.ui?.setPickerHighlight({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+    } catch {
+      this.ui?.setPickerHighlight(null);
+    }
+    this._attachMoveListeners();
+    this.ui?.render();
+  }
+
+  _rectOfMoveTarget() {
+    const el = this.moveState?.el;
+    if (!el) return null;
+    try {
+      const rect = el.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    } catch {
+      return null;
+    }
+  }
+
+  _updateMovePreview() {
+    const state = this.moveState;
+    if (!state) return;
+    const css = movePreviewCss(state.entry.selector, state.dx, state.dy, this.doc);
+    let style = this.doc.getElementById('ymc-move-preview');
+    if (!css) {
+      style?.remove();
+    } else {
+      if (!style) {
+        style = this.doc.createElement('style');
+        style.id = 'ymc-move-preview';
+        this.doc.head.appendChild(style);
+      }
+      style.textContent = css;
+    }
+    const rect = this._rectOfMoveTarget();
+    if (rect) this.ui?.setPickerHighlight(rect);
+    this.ui?.updateMoveBar?.();
+  }
+
+  zeroMove() {
+    const state = this.moveState;
+    if (!state || state.phase !== 'drag') return;
+    state.dx = 0;
+    state.dy = 0;
+    state.moved = true;
+    this._updateMovePreview();
+  }
+
+  _isInsideMoveTarget(target) {
+    const el = this.moveState?.el;
+    if (!el || !target) return false;
+    if (target === el) return true;
+    try {
+      return Boolean(el.contains?.(target));
+    } catch {
+      return false;
+    }
+  }
+
+  _attachMoveListeners() {
+    this._detachMoveListeners();
+    const doc = this.doc;
+    const down = (event) => {
+      const state = this.moveState;
+      if (!state || state.phase !== 'drag') return;
+      if (!this._isInsideMoveTarget(event.target)) return;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      this._moveDrag = {
+        startX: Number(event.clientX) || 0,
+        startY: Number(event.clientY) || 0,
+        originX: state.dx,
+        originY: state.dy,
+      };
+    };
+    const move = (event) => {
+      const drag = this._moveDrag;
+      const state = this.moveState;
+      if (!drag || !state) return;
+      const dx = Math.round(drag.originX + ((Number(event.clientX) || 0) - drag.startX));
+      const dy = Math.round(drag.originY + ((Number(event.clientY) || 0) - drag.startY));
+      if (dx !== state.dx || dy !== state.dy) {
+        state.dx = Math.min(3000, Math.max(-3000, dx));
+        state.dy = Math.min(3000, Math.max(-3000, dy));
+        state.moved = true;
+        this._updateMovePreview();
+      }
+      event.preventDefault?.();
+      event.stopPropagation?.();
+    };
+    const up = (event) => {
+      if (!this._moveDrag) return;
+      const moved = Boolean(this.moveState?.moved);
+      this._moveDrag = null;
+      if (moved) this._suppressMoveClick = true;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+    };
+    const click = (event) => {
+      if (!this._suppressMoveClick) return;
+      this._suppressMoveClick = false;
+      if (!this._isInsideMoveTarget(event.target)) return;
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
+    };
+    this._moveListeners = { down, move, up, click };
+    doc.addEventListener('pointerdown', down, true);
+    doc.addEventListener('pointermove', move, true);
+    doc.addEventListener('pointerup', up, true);
+    doc.addEventListener('pointercancel', up, true);
+    doc.addEventListener('click', click, true);
+  }
+
+  _detachMoveListeners() {
+    const listeners = this._moveListeners;
+    if (!listeners) return;
+    this._moveListeners = null;
+    this.doc.removeEventListener('pointerdown', listeners.down, true);
+    this.doc.removeEventListener('pointermove', listeners.move, true);
+    this.doc.removeEventListener('pointerup', listeners.up, true);
+    this.doc.removeEventListener('pointercancel', listeners.up, true);
+    this.doc.removeEventListener('click', listeners.click, true);
+    this._moveDrag = null;
+  }
+
+  _nudgeMove(dx, dy) {
+    const state = this.moveState;
+    if (!state || state.phase !== 'drag') return;
+    state.dx = Math.min(3000, Math.max(-3000, state.dx + dx));
+    state.dy = Math.min(3000, Math.max(-3000, state.dy + dy));
+    state.moved = true;
+    this._updateMovePreview();
+  }
+
+  _endMove() {
+    this._detachMoveListeners();
+    this.moveState = null;
+    this._suppressMoveClick = false;
+    this.doc.getElementById('ymc-move-preview')?.remove();
+  }
+
+  commitMove() {
+    const state = this.moveState;
+    if (!state || state.phase !== 'drag') return;
+    const entries = this.settings.move.entries;
+    const entry = {
+      id: state.entry.id,
+      label: state.entry.label,
+      selector: state.entry.selector,
+      dx: Math.round(state.dx),
+      dy: Math.round(state.dy),
+      enabled: true,
+      createdAt: state.entry.createdAt ?? Date.now(),
+    };
+    const index = entries.findIndex((item) => item.selector === entry.selector || item.id === entry.id);
+    if (index < 0 && entries.length >= MAX_MOVE_ENTRIES) {
+      this._endMove();
+      this.uiState.picking = false;
+      this.uiState.panelOpen = true;
+      this.uiState.activeTab = 'buttons';
+      this.message = { type: 'error', text: `Достигнут лимит перемещённых элементов (${MAX_MOVE_ENTRIES}). Удали что-нибудь из списка.` };
+      this.ui?.setPickerHighlight(null);
+      this.ui?.render();
+      return;
+    }
+    if (index >= 0) entries[index] = entry;
+    else entries.push(entry);
+    this._endMove();
+    this.uiState.picking = false;
+    this.uiState.panelOpen = true;
+    this.uiState.activeTab = 'buttons';
+    this.message = { type: 'success', text: `Элемент перемещён: ${entry.label}` };
+    this._applyMoves();
+    this._save();
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+  }
+
+  cancelMove() {
+    this.pickerStop?.();
+    this.pickerStop = null;
+    this._pickMode = null;
+    this._endMove();
+    this.uiState.picking = false;
+    this.uiState.panelOpen = true;
+    this.uiState.activeTab = 'buttons';
+    this.message = null;
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+  }
+
+  resetMove(id) {
+    const entry = this.settings.move.entries.find((item) => item.id === id);
+    if (!entry) return;
+    entry.dx = 0;
+    entry.dy = 0;
+    this.message = null;
+    this._applyMoves();
+    this._save();
+    this.ui?.render();
+  }
+
+  removeMove(id) {
+    const before = this.settings.move.entries.length;
+    this.settings.move.entries = this.settings.move.entries.filter((item) => item.id !== id);
+    if (this.settings.move.entries.length === before) return;
+    this.message = null;
+    this._applyMoves();
+    this._save();
+    this.ui?.render();
+  }
+
+  _applyMoves() {
+    const css = moveCss(this.settings.move.entries, this.doc);
+    let style = this.doc.getElementById('ymc-move');
+    if (!css) {
+      style?.remove();
+      return;
+    }
+    if (!style) {
+      style = this.doc.createElement('style');
+      style.id = 'ymc-move';
+      this.doc.head.appendChild(style);
+    }
+    style.textContent = css;
   }
 
   _newId() {
@@ -985,6 +1782,34 @@ export class Customizer {
   _handleKeyDown(event) {
     const hotkey = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.code === 'KeyY';
     const escape = event.key === 'Escape' || event.code === 'Escape';
+
+    if (this.moveState && this.moveState.phase === 'drag') {
+      if (escape) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) this.cancelMove();
+        return;
+      }
+      if (event.key === 'Enter' || event.code === 'Enter') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) this.commitMove();
+        return;
+      }
+      const step = event.shiftKey ? 10 : 1;
+      let dx = 0;
+      let dy = 0;
+      if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') dx = -step;
+      else if (event.key === 'ArrowRight' || event.code === 'ArrowRight') dx = step;
+      else if (event.key === 'ArrowUp' || event.code === 'ArrowUp') dy = -step;
+      else if (event.key === 'ArrowDown' || event.code === 'ArrowDown') dy = step;
+      if (dx || dy) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this._nudgeMove(dx, dy);
+      }
+      return;
+    }
 
     if (this.uiState.picking) {
       if (hotkey || escape) {

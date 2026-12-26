@@ -28,8 +28,10 @@ test('defaults match the agreed shape', () => {
     blur: 0,
     meta: null,
     tracks: [],
+    surfaces: [],
   });
   assert.deepEqual(d.hide, { entries: [] });
+  assert.deepEqual(d.move, { entries: [] });
   assert.deepEqual(d.ui, {
     showTrigger: true,
     theme: 'clean-blue',
