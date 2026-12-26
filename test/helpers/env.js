@@ -88,6 +88,12 @@ export function shadowOf(app) {
   return app.ui.getShadowRoot();
 }
 
-export function makeFile(win, bytes, name = 'wall.png', type = 'image/png') {
-  return new win.File([bytes], name, { type });
+export function makeFile(_win, bytes, name = 'wall.png', type = 'image/png') {
+  // Node's File is a full Blob implementation (arrayBuffer); jsdom's File lacks it.
+  let parts;
+  if (typeof bytes === 'string' || bytes instanceof Uint8Array || bytes instanceof ArrayBuffer) parts = [bytes];
+  else if (Array.isArray(bytes) && bytes.every((n) => typeof n === 'number')) parts = [new Uint8Array(bytes)];
+  else if (Array.isArray(bytes)) parts = bytes;
+  else parts = [bytes];
+  return new File(parts, name, { type });
 }
