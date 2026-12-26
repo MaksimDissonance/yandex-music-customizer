@@ -1,4 +1,4 @@
-import { ANIMATED_GRADIENT_CSS, decorDeclarations, DEFAULT_PATTERN_OPACITY, DEFAULT_PATTERN_SIZE } from './patterns.js';
+import { decorDeclarations, decorKeyframesCss, DEFAULT_PATTERN_OPACITY, DEFAULT_PATTERN_SIZE } from './patterns.js';
 
 export const MAX_SURFACES = 60;
 export const MAX_MOVE_ENTRIES = 100;
@@ -91,8 +91,8 @@ function isValidRuleSelector(selector, doc) {
 export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.document) {
   if (!Array.isArray(surfaces)) return '';
   const rules = [];
-  const reduced = [];
-  let hasAnimated = false;
+  const keyframes = new Map();
+  let hideVibeCanvas = false;
   for (const surface of surfaces) {
     if (!surface || surface.enabled === false) continue;
     const selector = String(surface.selector ?? '').trim();
@@ -119,20 +119,32 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
       animatedGradient: surface.animatedGradient === true,
     });
     let decl = decor.decl;
-    if (radius > 0) decl += `border-radius:${radius}px!important;`;
+    // Always emit the radius (0 = square corners) so the "Скругление" control really changes
+    // the corners instead of silently inheriting the app's own rounding at 0.
+    decl += `border-radius:${radius}px!important;`;
     if (decor.animated) {
-      hasAnimated = true;
-      decl += 'animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;';
-      reduced.push(`:root:root:root ${selector}{animation:none!important;}`);
+      keyframes.set(decor.animationName, decorKeyframesCss(decor));
+      decl += `animation:${decor.animationName} 20s ease-in-out infinite alternate!important;`;
     }
-    rules.push(`:root:root:root ${selector}{${decl}}`);
+
+    let selectors = [selector];
+    if (selector.includes('Content_main')) {
+      // The Vibe home layout wraps <main> in a wider column (Content_root_newVibe); painting
+      // the wrapper too makes the gradient cover the full main area right up to the edges.
+      selectors = [...selectors, '[class*="Content_root_newVibe"]'];
+      hideVibeCanvas = true;
+    }
+    if (/VibePage_root|MainPage_vibeWidgetContainer/.test(selector)) hideVibeCanvas = true;
+    rules.push(`${selectors.map((item) => `:root:root:root ${item}`).join(',')}{${decl}}`);
   }
   if (!rules.length) return '';
   let css = rules.join('\n');
-  if (hasAnimated) {
-    css += `\n${ANIMATED_GRADIENT_CSS}`;
-    css += `\n@media (prefers-reduced-motion: reduce){${reduced.join('')}}`;
+  if (hideVibeCanvas) {
+    // The animated Vibe canvas sits above its parent's background, so a custom "Моя волна" /
+    // "Основная область" fill would otherwise stay hidden under it.
+    css += '\n:root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}';
   }
+  if (keyframes.size) css += `\n${[...keyframes.values()].join('\n')}`;
   return css;
 }
 

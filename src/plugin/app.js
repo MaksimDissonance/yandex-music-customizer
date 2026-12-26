@@ -680,7 +680,7 @@ export class Customizer {
       patternSize: DEFAULT_PATTERN_SIZE,
       patternOpacity: DEFAULT_PATTERN_OPACITY,
       grain: 0,
-      animatedGradient: false,
+      animatedGradient: true,
       enabled: true,
       meta: null,
       updatedAt: Date.now(),
@@ -943,7 +943,7 @@ export class Customizer {
     surface.patternSize = DEFAULT_PATTERN_SIZE;
     surface.patternOpacity = DEFAULT_PATTERN_OPACITY;
     surface.grain = 0;
-    surface.animatedGradient = false;
+    surface.animatedGradient = true;
     surface.enabled = true;
     surface.updatedAt = Date.now();
     this._refreshSurfaceBlur(id).catch(() => {});

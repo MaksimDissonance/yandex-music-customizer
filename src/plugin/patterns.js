@@ -262,43 +262,44 @@ export function decorDeclarations({
 
   const patternStack = patternLayers(pattern, { color: patternColor, size: patternSize, opacity: patternOpacity });
   const grainStack = grainLayer(grain);
-  const animated = Boolean(animatedGradient && gradientStack?.length && patternStack.length === 0 && !grainStack);
+  // The gradient can drift even when a pattern or grain is on top: only the gradient layers
+  // move, the pattern/grain stay still (per-layer background-position keyframes below).
+  const animated = Boolean(animatedGradient && gradientStack?.length);
 
   const layers = [];
   const sizes = [];
   const repeats = [];
   const positions = [];
+  const endPositions = [];
+  const pushLayer = (image, size, repeat, position, endPosition = position) => {
+    layers.push(image);
+    sizes.push(size);
+    repeats.push(repeat);
+    positions.push(position);
+    endPositions.push(endPosition);
+  };
 
   if (hasBase && tintAlpha > 0) {
-    layers.push(`linear-gradient(${tint},${tint})`);
-    sizes.push('100% 100%');
-    repeats.push('no-repeat');
-    positions.push('center');
+    pushLayer(`linear-gradient(${tint},${tint})`, '100% 100%', 'no-repeat', 'center');
   }
   for (const layer of patternStack) {
-    layers.push(layer.image);
-    sizes.push(layer.size);
-    repeats.push(layer.repeat);
-    positions.push(layer.position);
+    pushLayer(layer.image, layer.size, layer.repeat, layer.position);
   }
   if (grainStack) {
-    layers.push(grainStack.image);
-    sizes.push(grainStack.size);
-    repeats.push(grainStack.repeat);
-    positions.push(grainStack.position);
+    pushLayer(grainStack.image, grainStack.size, grainStack.repeat, grainStack.position);
   }
   if (gradientStack?.length) {
     for (const layer of gradientStack) {
-      layers.push(layer);
-      sizes.push(animated ? '200% 200%' : '100% 100%');
-      repeats.push('no-repeat');
-      positions.push(animated ? '0% 50%' : 'center');
+      pushLayer(
+        layer,
+        animated ? '200% 200%' : '100% 100%',
+        'no-repeat',
+        animated ? '0% 50%' : 'center',
+        animated ? '100% 50%' : 'center',
+      );
     }
   } else if (imageValue) {
-    layers.push(imageValue);
-    sizes.push(baseFit);
-    repeats.push('no-repeat');
-    positions.push('center');
+    pushLayer(imageValue, baseFit, 'no-repeat', 'center');
   }
 
   let decl = '';
@@ -314,13 +315,28 @@ export function decorDeclarations({
     // Without a base layer the tint becomes the background colour under the pattern/grain.
     const hasOverlayOnly = !hasBase && tintAlpha > 0;
     const backgroundColor = hasOverlayOnly ? tint : 'transparent';
+    // Animation keyframes cannot carry !important, so an animated background-position must
+    // stay a normal declaration; otherwise the element's own !important value would freeze it.
     decl += `background-image:${layers.join(',')}!important;background-color:${backgroundColor}!important;`
-      + `background-size:${sizes.join(',')}!important;background-repeat:${repeats.join(',')}!important;background-position:${positions.join(',')}!important;`;
+      + `background-size:${sizes.join(',')}!important;background-repeat:${repeats.join(',')}!important;`
+      + `background-position:${positions.join(',')}${animated ? ';' : '!important;'}`;
   }
-  return { decl, animated };
+  if (!animated) return { decl, animated: false, animationName: null, from: null, to: null };
+  const from = positions.join(',');
+  const to = endPositions.join(',');
+  // Deterministic per-layout keyframes name: layers with static positions (pattern, grain,
+  // tint) stay put, gradient layers drift from 0% 50% to 100% 50%.
+  let hash = 5381;
+  const signature = `${from}>${to}`;
+  for (let i = 0; i < signature.length; i += 1) hash = ((hash * 33) ^ signature.charCodeAt(i)) >>> 0;
+  const animationName = `ymc-grad-${hash.toString(36)}`;
+  return { decl, animated: true, animationName, from, to };
 }
 
-export const ANIMATED_GRADIENT_CSS = '@keyframes ymc-bg-drift{0%{background-position:0% 50%}100%{background-position:100% 50%}}';
+export function decorKeyframesCss({ animationName, from, to }) {
+  if (!animationName || !from || !to) return '';
+  return `@keyframes ${animationName}{0%{background-position:${from}}100%{background-position:${to}}}`;
+}
 
 /** Small inline preview style for a pattern tile in the customizer panel. */
 export function patternPreviewStyle(patternId) {

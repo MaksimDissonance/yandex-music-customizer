@@ -1,5 +1,5 @@
 import { THEME_TOKEN_SCOPE, rgba } from './theme.js';
-import { ANIMATED_GRADIENT_CSS, decorDeclarations, findGradient } from './patterns.js';
+import { decorDeclarations, decorKeyframesCss, findGradient } from './patterns.js';
 
 export const ALLOWED_BACKGROUND_TYPES = new Set([
   'image/png',
@@ -292,7 +292,7 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
       fit,
       animatedGradient: background.animatedGradient === true,
     });
-    const anim = decor.animated ? 'animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;' : '';
+    const anim = decor.animated ? `animation:${decor.animationName} 20s ease-in-out infinite alternate!important;` : '';
     let css = `:root{--ymc-bg-dim:${dimColor};}ymc-backdrop{display:none;}`;
     if (background.showInApp) {
       const backdropRule = `ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;${decor.decl}${anim}}`;
@@ -301,9 +301,7 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
     if (background.showInPlayer || background.showInApp) {
       css += `${fullscreenSelector}{${decor.decl}${anim}}`;
     }
-    if (decor.animated) {
-      css += `\n${ANIMATED_GRADIENT_CSS}\n@media (prefers-reduced-motion: reduce){ymc-backdrop,${fullscreenSelector}{animation:none!important;}}`;
-    }
+    if (decor.animated) css += `\n${decorKeyframesCss(decor)}`;
     return css;
   }
 

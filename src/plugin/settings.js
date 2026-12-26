@@ -57,7 +57,7 @@ export function createDefaultSettings() {
       patternSize: DEFAULT_PATTERN_SIZE,
       patternOpacity: DEFAULT_PATTERN_OPACITY,
       grain: 0,
-      animatedGradient: false,
+      animatedGradient: true,
     },
     hide: { entries: [] },
     move: { entries: [] },
@@ -180,7 +180,7 @@ function normalizeSurfaces(rawSurfaces) {
         : DEFAULT_PATTERN_SIZE,
       patternOpacity: Number.isFinite(entry.patternOpacity) ? clamp(entry.patternOpacity, 0, 1) : DEFAULT_PATTERN_OPACITY,
       grain: Number.isFinite(entry.grain) ? clamp(entry.grain, 0, MAX_GRAIN) : 0,
-      animatedGradient: entry.animatedGradient === true,
+      animatedGradient: entry.animatedGradient !== false,
       enabled: entry.enabled !== false,
       meta: normalizeMeta(entry.meta),
       updatedAt,
@@ -274,7 +274,7 @@ export function normalizeSettings(raw) {
     : DEFAULT_PATTERN_SIZE;
   bg.patternOpacity = Number.isFinite(rawBg.patternOpacity) ? clamp(rawBg.patternOpacity, 0, 1) : DEFAULT_PATTERN_OPACITY;
   bg.grain = Number.isFinite(rawBg.grain) ? clamp(rawBg.grain, 0, MAX_GRAIN) : 0;
-  bg.animatedGradient = rawBg.animatedGradient === true;
+  bg.animatedGradient = rawBg.animatedGradient !== false;
 
   // Hidden elements
   const rawHide = isObject(raw.hide) ? raw.hide : {};

@@ -181,7 +181,7 @@ function bgDecorControls(bg) {
       </div>
       ${ranges}
       <label class="toggle-row" style="margin-top:12px">
-        <span class="toggle-text"><span class="toggle-label">Живой градиент</span><span class="toggle-sub">Плавное движение. Работает, пока не выбран узор и зерно.</span></span>
+        <span class="toggle-text"><span class="toggle-label">Анимация градиента</span><span class="toggle-sub">Плавное движение цвета. Выключи, чтобы фон был неподвижным.</span></span>
         <span class="switch"><input type="checkbox" data-bg-toggle="animatedGradient"${bg.animatedGradient ? ' checked' : ''}><span></span></span>
       </label>
     </div>`;
@@ -263,7 +263,7 @@ function surfaceEditorScreen(s) {
         </div>
         ${decorRanges}
         ${editing.gradient ? `<label class="toggle-row" style="margin-top:10px">
-          <span class="toggle-text"><span class="toggle-label">Живой градиент</span><span class="toggle-sub">Плавное движение. Работает, пока не выбран узор и зерно.</span></span>
+          <span class="toggle-text"><span class="toggle-label">Анимация градиента</span><span class="toggle-sub">Плавное движение цвета. Выключи, чтобы фон был неподвижным.</span></span>
           <span class="switch"><input type="checkbox" data-surface-toggle="animatedGradient"${editing.animatedGradient ? ' checked' : ''}><span></span></span>
         </label>` : ''}
       </div>
@@ -284,7 +284,7 @@ function surfaceEditorScreen(s) {
         </div>
         <div class="range-row">
           <div class="range-head"><label class="range-label" for="ymc-surface-radius">Скругление углов</label><span class="range-value" data-surface-value="radius">${Math.round(editing.radius)} px</span></div>
-          <input id="ymc-surface-radius" type="range" min="0" max="48" step="1" value="${editing.radius}" data-surface-range="radius">
+          <input id="ymc-surface-radius" type="range" min="0" max="64" step="1" value="${editing.radius}" data-surface-range="radius">
         </div>
         <div class="surface-editor-label">Как вписать картинку</div>
         <div class="segmented" role="group" aria-label="Заполнение фона элемента">${fits}</div>

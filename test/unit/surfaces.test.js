@@ -137,7 +137,8 @@ test('surfacesCss renders tinted images, solid fills, transparent holes and radi
   const runtime = new Map([['s1', { url: 'blob:orig', blurredUrl: null, blurredFor: null }]]);
   const image = surface({ fit: 'contain', color: '#112233', strength: 0.5, radius: 12 });
   const css = surfacesCss([image], runtime);
-  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{'));
+  assert.ok(css.includes(':root:root:root main[class*="Content_main"],:root:root:root [class*="Content_root_newVibe"]{'), 'the main-area surface also paints the wider Vibe wrapper so the right edge is covered');
+  assert.ok(css.includes(':root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}'), 'the Vibe canvas must not cover the custom background');
   assert.ok(css.includes('background-image:linear-gradient(rgba(17,34,51,0.5),rgba(17,34,51,0.5)),url("blob:orig")!important;'));
   assert.ok(css.includes('background-size:100% 100%,contain!important;'));
   assert.ok(css.includes('border-radius:12px!important;'));
@@ -235,11 +236,13 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   assert.equal(app.addSurfacePreset('content').id, created.id, 'existing preset just opens the editor');
   assert.equal(app.getViewState().background.surfaces.length, 1);
 
-  // A fresh surface immediately shows the Aurora mesh gradient, so the change is obvious.
+  // A fresh surface immediately shows the animated Aurora mesh gradient, so the change is obvious.
   let css = env.doc.getElementById('ymc-surfaces')?.textContent ?? '';
-  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{background-image:radial-gradient(60% 85% at 12% 18%, rgba(45,212,191,0.55) 0%, rgba(45,212,191,0) 60%)'));
+  assert.ok(css.includes('background-image:radial-gradient(60% 85% at 12% 18%, rgba(45,212,191,0.55) 0%, rgba(45,212,191,0) 60%)'));
   assert.ok(css.includes('linear-gradient(135deg, #0b1020 0%, #111827 100%)!important;'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
   assert.equal(app.getViewState().background.surfaces[0].gradient, 'aurora');
+  assert.equal(app.getViewState().background.surfaces[0].animatedGradient, true);
 
   // Flat colour + tint over the gradient, fit and radius are applied too.
   app.setSurfaceOption(created.id, { name: '  Моя область  ', color: '#112233', strength: 0.6, fit: 'contain', radius: 16 });

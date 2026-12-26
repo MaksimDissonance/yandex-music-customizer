@@ -124,8 +124,12 @@ test('decorDeclarations composes tint, pattern, grain and base layers in the rig
   assert.ok(gradient.decl.includes('background-image:radial-gradient(60% 85% at 12% 18%, rgba(45,212,191,0.55) 0%, rgba(45,212,191,0) 60%),'));
   assert.ok(!gradient.decl.includes('linear-gradient(rgba(0,0,0'), 'no tint when strength is 0');
   assert.ok(gradient.decl.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
-  assert.ok(gradient.decl.includes('background-repeat:no-repeat,no-repeat,no-repeat,no-repeat!important;background-position:0% 50%,0% 50%,0% 50%,0% 50%!important;'));
+  assert.ok(gradient.decl.includes('background-repeat:no-repeat,no-repeat,no-repeat,no-repeat!important;background-position:0% 50%,0% 50%,0% 50%,0% 50%;'));
   assert.equal(gradient.animated, true);
+  assert.match(gradient.animationName, /^ymc-grad-[a-z0-9]+$/);
+  assert.equal(gradient.from, '0% 50%,0% 50%,0% 50%,0% 50%');
+  assert.equal(gradient.to, '100% 50%,100% 50%,100% 50%,100% 50%');
+  assert.ok(!gradient.decl.includes('animation:'), 'the builders add the animation shorthand with the generated keyframes name');
 
   const tinted = decorDeclarations({ gradient: 'aurora', color: '#000000', strength: 0.35 });
   assert.ok(tinted.decl.includes('background-image:linear-gradient(rgba(0,0,0,0.35),rgba(0,0,0,0.35)),radial-gradient('));
@@ -145,9 +149,12 @@ test('decorDeclarations composes tint, pattern, grain and base layers in the rig
   const gradientIndex = layered.decl.indexOf('radial-gradient(60% 85% at 12% 18%');
   assert.ok(grainIndex > 0 && gradientIndex > grainIndex, 'pattern -> grain -> gradient');
   assert.ok(layered.decl.includes("opacity%3D'0.12'"));
-  assert.ok(layered.decl.includes('background-size:24px 24px,180px 180px,100% 100%,100% 100%,100% 100%,100% 100%!important;'));
+  assert.ok(layered.decl.includes('background-size:24px 24px,180px 180px,200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.ok(layered.decl.includes('background-repeat:repeat,repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;'));
-  assert.equal(layered.animated, false, 'animation only applies to a pure gradient without pattern/grain');
+  assert.ok(layered.decl.includes('background-position:0 0,0 0,0% 50%,0% 50%,0% 50%,0% 50%;'), 'animated background-position must not be !important, otherwise keyframes cannot move it');
+  assert.equal(layered.animated, true, 'the gradient drifts under a static pattern and grain');
+  assert.equal(layered.from, '0 0,0 0,0% 50%,0% 50%,0% 50%,0% 50%');
+  assert.equal(layered.to, '0 0,0 0,100% 50%,100% 50%,100% 50%,100% 50%', 'pattern and grain keep their positions');
 
   const patternOnFill = decorDeclarations({ color: '#112233', strength: 0.4, pattern: 'grid', patternOpacity: 0.2 });
   assert.ok(patternOnFill.decl.includes('background-image:linear-gradient(to right, rgba(255,255,255,0.2) 1px, transparent 1px),linear-gradient(to bottom,'));
@@ -185,20 +192,21 @@ test('backgroundCss supports a mesh gradient app background with pattern, grain 
   });
   assert.ok(decorated.includes('linear-gradient(to right, rgba(255,255,255,0.15) 1px, transparent 1px)'));
   assert.ok(decorated.includes('feTurbulence'));
-  assert.ok(decorated.includes('background-size:32px 32px,32px 32px,180px 180px,100% 100%,100% 100%,100% 100%,100% 100%!important;'));
+  assert.ok(decorated.includes('background-size:32px 32px,32px 32px,180px 180px,200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.ok(decorated.includes('background-repeat:repeat,repeat,repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;'));
   assert.ok(decorated.includes('radial-gradient(55% 75% at 10% 10%, rgba(34,211,238,0.45)'));
-  assert.ok(!decorated.includes('animation:ymc-bg-drift'), 'pattern/grain disables the live gradient drift');
+  assert.match(decorated, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
+  assert.match(decorated, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0 0,0 0,0 0,0% 50%,0% 50%,0% 50%,0% 50%\}/);
 
   const animated = backgroundCss({
     background: bg({ meta: null, gradient: 'ocean', showInApp: true, showInPlayer: false, animatedGradient: true }),
     imageUrl: null,
   });
-  assert.ok(animated.includes('animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;'));
+  assert.match(animated, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
   // Default dim adds a static tint layer on top of the moving gradient mesh.
-  assert.ok(animated.includes('background-size:100% 100%,200% 200%,200% 200%,200% 200%,200% 200%!important;background-repeat:no-repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;background-position:center,0% 50%,0% 50%,0% 50%,0% 50%!important;'));
-  assert.ok(animated.includes('@keyframes ymc-bg-drift{0%{background-position:0% 50%}100%{background-position:100% 50%}}'));
-  assert.ok(animated.includes('@media (prefers-reduced-motion: reduce){ymc-backdrop,[class*="FullscreenPlayerDesktop_root"]{animation:none!important;}}'));
+  assert.ok(animated.includes('background-size:100% 100%,200% 200%,200% 200%,200% 200%,200% 200%!important;background-repeat:no-repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;background-position:center,0% 50%,0% 50%,0% 50%,0% 50%;'));
+  assert.match(animated, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:center,0% 50%,0% 50%,0% 50%,0% 50%\}100%\{background-position:center,100% 50%,100% 50%,100% 50%,100% 50%\}\}/);
+  assert.ok(!animated.includes('prefers-reduced-motion'), 'the explicit animation toggle is the single control, not the OS media query');
 
   const playerOnly = backgroundCss({
     background: bg({ meta: null, gradient: 'sunset', showInApp: false, showInPlayer: true }),
@@ -228,21 +236,31 @@ test('surfacesCss renders gradient + pattern + grain surfaces and scopes gradien
   assert.ok(css.includes('radial-gradient(circle, rgba(255,204,0,0.3) 2px, transparent 2.4px)'));
   assert.ok(css.includes('feTurbulence'));
   assert.ok(css.includes('rgba(251,146,60,0.6)'), 'sunset gradient colours are present');
-  assert.ok(css.includes('background-size:24px 24px,180px 180px,100% 100%,100% 100%,100% 100%,100% 100%!important;'));
+  assert.ok(css.includes('background-size:24px 24px,180px 180px,200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.ok(css.includes('background-repeat:repeat,repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;'));
-  assert.ok(!css.includes('animation:ymc-bg-drift'), 'pattern/grain keeps the gradient static');
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
+  assert.match(css, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0 0,0 0,0% 50%,0% 50%,0% 50%,0% 50%\}100%\{background-position:0 0,0 0,100% 50%,100% 50%,100% 50%,100% 50%\}\}/);
 
   const animated = surfacesCss([
     surface({ gradient: 'aurora', strength: 0, animatedGradient: true }),
   ], new Map());
   assert.ok(animated.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
-  assert.ok(animated.includes('animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;'));
-  assert.ok(animated.includes('@keyframes ymc-bg-drift{0%{background-position:0% 50%}100%{background-position:100% 50%}}'));
-  assert.ok(animated.includes('@media (prefers-reduced-motion: reduce){:root:root:root main[class*="Content_main"]{animation:none!important;}}'));
+  assert.match(animated, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
+  assert.match(animated, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0% 50%,0% 50%,0% 50%,0% 50%\}/);
+  assert.ok(animated.includes(':root:root:root main[class*="Content_main"],:root:root:root [class*="Content_root_newVibe"]{'), 'the main-area surface also paints the wider Vibe wrapper so its right edge is covered');
+  assert.ok(animated.includes(':root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}'), 'the Vibe canvas must not cover the custom fill');
+  assert.ok(animated.includes('border-radius:0px!important;'), 'radius 0 squares the corners');
+  assert.ok(!animated.includes('prefers-reduced-motion'));
 
   const image = surfacesCss([surface({ color: '#112233', strength: 0.5, fit: 'contain', radius: 12 })], new Map([['s1', { url: 'blob:orig' }]]));
   assert.ok(image.includes('background-size:100% 100%,contain!important;'));
   assert.ok(image.includes('border-radius:12px!important;'));
+
+  const nonContent = surfacesCss([surface({ selector: 'aside[class*="Navbar_root"]', gradient: 'ocean', strength: 0, animatedGradient: true, radius: 0 })], new Map());
+  assert.ok(nonContent.includes(':root:root:root aside[class*="Navbar_root"]{'));
+  assert.ok(!nonContent.includes('Content_root_newVibe'));
+  assert.ok(!nonContent.includes('VibeWidgetAnimation_root'));
+  assert.ok(nonContent.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
 });
 
 test('Background tab: app gradient picker, pattern, grain, live toggle and reset to no gradient', async () => {
@@ -260,8 +278,10 @@ test('Background tab: app gradient picker, pattern, grain, live toggle and reset
   root.querySelector('[data-action="bg-gradient"][data-gradient="ocean"]').click();
   let state = app.getViewState();
   assert.equal(state.background.gradient, 'ocean');
+  assert.equal(state.background.animatedGradient, true, 'gradients are animated by default');
   let css = env.doc.getElementById('ymc-bg')?.textContent ?? '';
   assert.ok(css.includes('radial-gradient(70% 80% at 20% 20%, rgba(56,189,248,0.5)'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
   assert.ok(root.querySelector('[data-action="bg-gradient"][data-gradient="ocean"]').classList.contains('is-active'));
 
   // Pattern picker appears; choose dots, recolour, resize, adjust brightness and grain.
@@ -294,15 +314,22 @@ test('Background tab: app gradient picker, pattern, grain, live toggle and reset
   css = env.doc.getElementById('ymc-bg').textContent;
   assert.ok(css.includes('rgba(22,163,74,0.4) 3px, transparent 3.4px'));
   assert.ok(css.includes('feTurbulence'));
-  assert.ok(css.includes('background-size:100% 100%,40px 40px,180px 180px,100% 100%,100% 100%,100% 100%,100% 100%!important;'));
+  assert.ok(css.includes('background-size:100% 100%,40px 40px,180px 180px,200% 200%,200% 200%,200% 200%,200% 200%!important;'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/, 'the gradient keeps drifting under the static pattern and grain');
 
-  // Live gradient toggle is saved (and applies when pattern/grain are cleared).
+  // "Анимация градиента" toggle pauses and resumes the drift.
   const live = root.querySelector('input[data-bg-toggle="animatedGradient"]');
-  assert.ok(live);
-  live.checked = true;
+  assert.ok(live && live.checked, 'animation is on by default');
+  live.checked = false;
   live.dispatchEvent(new env.win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().background.animatedGradient, false);
+  css = env.doc.getElementById('ymc-bg').textContent;
+  assert.ok(!css.includes('animation:ymc-grad-'));
+  assert.ok(!css.includes('@keyframes ymc-grad-'));
+  root.querySelector('input[data-bg-toggle="animatedGradient"]').checked = true;
+  root.querySelector('input[data-bg-toggle="animatedGradient"]').dispatchEvent(new env.win.Event('change', { bubbles: true }));
   assert.equal(app.getViewState().background.animatedGradient, true);
-  assert.ok(!env.doc.getElementById('ymc-bg').textContent.includes('animation:ymc-bg-drift'));
+  assert.match(env.doc.getElementById('ymc-bg').textContent, /animation:ymc-grad-[a-z0-9]+/);
 
   // App-wide mode: the gradient backdrop is shown with the pattern/grain stack.
   const appWide = root.querySelector('input[data-bg="showInApp"]');
@@ -332,9 +359,11 @@ test('Surface editor: gradient, pattern, grain, animated toggle and fallback to 
   const surface = app.addSurfacePreset('content');
   const root = shadowOf(app);
 
-  // Default is Aurora.
+  // Default is Aurora, animated out of the box.
   let css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('radial-gradient(60% 85% at 12% 18%'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
+  assert.equal(app.getViewState().background.surfaces[0].animatedGradient, true);
   assert.ok(root.querySelector('[data-action="surface-gradient"][data-gradient="aurora"]').classList.contains('is-active'));
   assert.equal(root.querySelectorAll('[data-action="surface-gradient"]').length, GRADIENT_PRESETS.length + 1);
   assert.equal(root.querySelectorAll('[data-action="surface-pattern"]').length, PATTERN_PRESETS.length);
@@ -373,36 +402,49 @@ test('Surface editor: gradient, pattern, grain, animated toggle and fallback to 
   assert.equal(root.querySelector('[data-surface-value="grain"]').textContent, '15%');
   css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('feTurbulence'));
-  assert.ok(css.includes('background-size:115px 29px,180px 180px,100% 100%,100% 100%,100% 100%,100% 100%!important;'));
+  assert.ok(css.includes('background-size:115px 29px,180px 180px,200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.ok(css.includes('background-repeat:repeat,repeat,no-repeat,no-repeat,no-repeat,no-repeat!important;'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/, 'gradient drifts while the wave pattern stays still');
 
+  // Toggle "Анимация градиента" off and on.
   const live = root.querySelector('input[data-surface-toggle="animatedGradient"]');
-  live.checked = true;
+  assert.ok(live && live.checked, 'animation is on by default');
+  live.checked = false;
   live.dispatchEvent(new env.win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().background.surfaces[0].animatedGradient, false);
+  css = env.doc.getElementById('ymc-surfaces').textContent;
+  assert.ok(!css.includes('animation:ymc-grad-'));
+  assert.ok(!css.includes('@keyframes'));
+  root.querySelector('input[data-surface-toggle="animatedGradient"]').checked = true;
+  root.querySelector('input[data-surface-toggle="animatedGradient"]').dispatchEvent(new env.win.Event('change', { bubbles: true }));
   assert.equal(app.getViewState().background.surfaces[0].animatedGradient, true);
-  assert.ok(!env.doc.getElementById('ymc-surfaces').textContent.includes('animation:ymc-bg-drift'), 'waves + grain keep it still');
+  css = env.doc.getElementById('ymc-surfaces').textContent;
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+/);
+  assert.match(css, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0 0,0 0,0% 50%,0% 50%,0% 50%,0% 50%\}100%\{background-position:0 0,0 0,100% 50%,100% 50%,100% 50%,100% 50%\}\}/);
 
-  // Pattern none while grain is still on → still static.
+  // Pattern none while grain is still on → gradient still drifts, grain stays static.
   root.querySelector('[data-action="surface-pattern"][data-pattern="none"]').click();
   css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('rgba(251,146,60,0.6)'), 'Sunset gradient is still the base');
-  assert.ok(!css.includes('animation:ymc-bg-drift'));
-  // Clear the grain slider to zero → the pure gradient becomes animated.
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+/);
+  assert.match(css, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0 0,0% 50%,0% 50%,0% 50%,0% 50%\}/);
+  // Clear the grain slider to zero → pure gradient keeps animating faster-sized layers.
   const grain2 = root.querySelector('input[data-surface-range="grain"]');
   grain2.value = '0';
   grain2.dispatchEvent(new env.win.Event('input', { bubbles: true }));
   css = env.doc.getElementById('ymc-surfaces').textContent;
-  assert.ok(css.includes('animation:ymc-bg-drift 24s ease-in-out infinite alternate!important;'));
+  assert.match(css, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
   assert.ok(css.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
-  assert.ok(css.includes('@media (prefers-reduced-motion: reduce){:root:root:root main[class*="Content_main"]{animation:none!important;}}'));
+  assert.ok(!css.includes('prefers-reduced-motion'));
 
-  // "Без градиента" + flat colour swatch → solid tinted fill, no gradient.
+  // "Без градиента" + flat colour swatch → solid tinted fill, no gradient, no animation.
   root.querySelector('[data-action="surface-gradient"][data-gradient=""]').click();
   let surfaceState = app.getViewState().background.surfaces[0];
   assert.equal(surfaceState.gradient, null);
   css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('background-image:none!important;background-color:transparent!important;'), 'no gradient, no picture, strength 0 → transparent hole');
-  assert.ok(!css.includes('animation:ymc-bg-drift'));
+  assert.ok(!css.includes('animation:ymc-grad-'));
+  assert.ok(!css.includes('@keyframes'));
 
   root.querySelector('[data-action="surface-swatch"][data-color="#16a34a"]').click();
   surfaceState = app.getViewState().background.surfaces[0];
@@ -411,9 +453,10 @@ test('Surface editor: gradient, pattern, grain, animated toggle and fallback to 
   assert.equal(surfaceState.strength, 0.5, 'strength is raised so the flat colour is visible');
   assert.ok(env.doc.getElementById('ymc-surfaces').textContent.includes('background-image:none!important;background-color:rgba(22,163,74,0.5)!important;'));
 
-  // Uploading an image clears the gradient so the image is what you see.
+  // Uploading an image clears the gradient so the image is what you see (and stops the drift).
   root.querySelector('[data-action="surface-gradient"][data-gradient="neon"]').click();
   assert.equal(app.getViewState().background.surfaces[0].gradient, 'neon');
+  assert.match(env.doc.getElementById('ymc-surfaces').textContent, /animation:ymc-grad-/);
   const input = root.querySelector('[data-surface-file-input]');
   Object.defineProperty(input, 'files', { value: [makeFile(env.win, [1, 2], 'pic.png')], configurable: true });
   input.dispatchEvent(new env.win.Event('change', { bubbles: true }));
@@ -424,5 +467,6 @@ test('Surface editor: gradient, pattern, grain, animated toggle and fallback to 
   assert.ok(surfaceState.meta);
   css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('linear-gradient(rgba(22,163,74,0.5),rgba(22,163,74,0.5)),url("blob:'));
+  assert.ok(!css.includes('animation:ymc-grad-'));
   app.destroy();
 });

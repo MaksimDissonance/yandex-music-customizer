@@ -35,7 +35,7 @@ test('defaults match the agreed shape', () => {
     patternSize: 28,
     patternOpacity: 0.22,
     grain: 0,
-    animatedGradient: false,
+    animatedGradient: true,
   });
   assert.deepEqual(d.hide, { entries: [] });
   assert.deepEqual(d.move, { entries: [] });
@@ -153,13 +153,15 @@ test('decor fields are validated and clamped for app background and surfaces', (
   assert.equal(bad.background.patternSize, 8);
   assert.equal(bad.background.patternOpacity, 0);
   assert.equal(bad.background.grain, 0);
-  assert.equal(bad.background.animatedGradient, false);
+  assert.equal(bad.background.animatedGradient, true, 'animation is on unless explicitly disabled');
+  assert.equal(normalizeSettings({ background: { animatedGradient: false } }).background.animatedGradient, false);
 
   const surfaces = normalizeSettings({
     background: {
       surfaces: [
         { id: 's', selector: 'main', gradient: 'ocean', pattern: 'grid', patternColor: '#fff', patternSize: 40, patternOpacity: 0.5, grain: 0.2, animatedGradient: true },
-        { id: 's2', selector: 'aside', gradient: 'bad', pattern: 'bad', patternSize: 'x', patternOpacity: 'x', grain: 'x' },
+        { id: 's2', selector: 'aside', gradient: 'bad', pattern: 'bad', patternSize: 'x', patternOpacity: 'x', grain: 'x', animatedGradient: false },
+        { id: 's3', selector: 'section' },
       ],
     },
   }).background.surfaces;
@@ -176,7 +178,8 @@ test('decor fields are validated and clamped for app background and surfaces', (
   assert.equal(surfaces[1].patternSize, 28);
   assert.equal(surfaces[1].patternOpacity, 0.22);
   assert.equal(surfaces[1].grain, 0);
-  assert.equal(surfaces[1].animatedGradient, false);
+  assert.equal(surfaces[1].animatedGradient, false, 'explicit false is kept');
+  assert.equal(surfaces[2].animatedGradient, true, 'missing flag defaults to animated');
 });
 
 test('per-track background metadata is sanitized, deduplicated and capped at 200', () => {
