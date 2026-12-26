@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
+import {
+  ALLOWED_BACKGROUND_TYPES,
+  MAX_BACKGROUND_BYTES,
+  validateBackgroundFile,
+  decodeImageFile,
+  createBlurredImageBlob,
+  saveBackgroundBlob,
+  loadBackgroundBlob,
+  deleteBackgroundBlob,
+  backgroundCss,
+} from '../../src/plugin/background.js';
+
+const META = { name: 'wall.png', type: 'image/png', size: 1234, width: 1920, height: 1080 };
+
+function bg(overrides = {}) {
+  return {
+    showInPlayer: true,
+    showInApp: false,
+    fit: 'cover',
+    dim: 0.35,
+    blur: 0,
+    meta: META,
+    ...overrides,
+  };
+}
+
+test('validateBackgroundFile accepts allowed raster types and enforces the 30 MB limit', () => {
+  assert.equal(ALLOWED_BACKGROUND_TYPES.has('image/png'), true);
+  assert.deepEqual(validateBackgroundFile({ type: 'image/png', size: 100 }), { ok: true });
+  assert.deepEqual(validateBackgroundFile({ type: 'image/gif', size: 100 }), { ok: true });
+  assert.equal(validateBackgroundFile({ type: 'image/svg+xml', size: 100 }).ok, false);
+  assert.equal(validateBackgroundFile({ type: 'text/plain', size: 100 }).ok, false);
+  assert.equal(validateBackgroundFile({ type: 'image/png', size: MAX_BACKGROUND_BYTES + 1 }).ok, false);
+  assert.equal(validateBackgroundFile({ type: 'image/png', size: 0 }).ok, false);
+  assert.equal(validateBackgroundFile(null).ok, false);
+});
+
+test('decodeImageFile resolves dimensions and always revokes its object URL', async () => {
+  class GoodImage {
+    set src(value) {
+      this.naturalWidth = 64;
+      this.naturalHeight = 32;
+      queueMicrotask(() => this.onload());
+    }
+  }
+  class BadImage {
+    set src(value) {
+      queueMicrotask(() => this.onerror());
+    }
+  }
+  const revoked = [];
+  const deps = { createObjectURL: () => 'blob:decode', revokeObjectURL: (u) => revoked.push(u) };
+  const info = await decodeImageFile({ type: 'image/png' }, { ...deps, ImageCtor: GoodImage });
+  assert.deepEqual(info, { width: 64, height: 32 });
+  await assert.rejects(() => decodeImageFile({ type: 'image/png' }, { ...deps, ImageCtor: BadImage }));
+  assert.deepEqual(revoked, ['blob:decode', 'blob:decode']);
+});
+
+test('createBlurredImageBlob bakes blur into a canvas copy and degrades to null on errors', async () => {
+  assert.equal(await createBlurredImageBlob(new Blob(['x']), 0), null);
+
+  const ctx = { filter: 'none', drawn: 0, drawImage() { this.drawn += 1; } };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    toBlob: (cb, type) => cb(new Blob(['webp'], { type })),
+  };
+  let closed = false;
+  const result = await createBlurredImageBlob(new Blob(['x']), 12, {
+    createImageBitmap: async () => ({ width: 4000, height: 2000, close: () => { closed = true; } }),
+    createCanvas: () => canvas,
+  });
+  assert.ok(result instanceof Blob);
+  assert.equal(result.type, 'image/webp');
+  assert.equal(ctx.filter, 'blur(12px)');
+  assert.equal(ctx.drawn, 1);
+  assert.equal(Math.max(canvas.width, canvas.height), 2560);
+  assert.equal(closed, true);
+
+  const failed = await createBlurredImageBlob(new Blob(['x']), 8, {
+    createImageBitmap: async () => { throw new Error('nope'); },
+  });
+  assert.equal(failed, null);
+});
+
+test('IndexedDB helpers round-trip a background blob', async () => {
+  await deleteBackgroundBlob();
+  assert.equal(await loadBackgroundBlob(), null);
+  const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
+  await saveBackgroundBlob(blob);
+  const loaded = await loadBackgroundBlob();
+  assert.ok(loaded instanceof Blob);
+  assert.equal(loaded.size, 4);
+  assert.equal(loaded.type, 'image/png');
+  await deleteBackgroundBlob();
+  assert.equal(await loadBackgroundBlob(), null);
+});
+
+test('backgroundCss returns null without meta, image or enabled targets', () => {
+  assert.equal(backgroundCss({ background: bg({ meta: null }), imageUrl: 'blob:a' }), null);
+  assert.equal(backgroundCss({ background: bg(), imageUrl: null }), null);
+  assert.equal(backgroundCss({ background: bg({ showInPlayer: false, showInApp: false }), imageUrl: 'blob:a' }), null);
+});
+
+test('backgroundCss builds fullscreen rules with fit, dim and blurred variant', () => {
+  const css = backgroundCss({ background: bg(), imageUrl: 'blob:a' });
+  assert.ok(css.includes('--ymc-bg-image:url("blob:a")'));
+  assert.ok(css.includes('--ymc-bg-dim:rgba(0,0,0,0.35)'));
+  assert.ok(css.includes('--ymc-bg-size:cover'));
+  assert.ok(css.includes('--ymc-bg-effective:var(--ymc-bg-image)'));
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"]'));
+  assert.ok(css.includes('background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective)!important'));
+  assert.ok(!css.includes('html.ymc-app-bg'));
+
+  const blurred = backgroundCss({
+    background: bg({ fit: 'contain', dim: 0.6 }),
+    imageUrl: 'blob:a',
+    blurredUrl: 'blob:blur',
+  });
+  assert.ok(blurred.includes('--ymc-bg-image-blurred:url("blob:blur")'));
+  assert.ok(blurred.includes('--ymc-bg-effective:var(--ymc-bg-image-blurred)'));
+  assert.ok(blurred.includes('--ymc-bg-size:contain'));
+  assert.ok(blurred.includes('--ymc-bg-dim:rgba(0,0,0,0.6)'));
+});
+
+test('backgroundCss app-wide mode uses backdrop and translucent tokens', () => {
+  const themeColors = { accent: '#7aa2ff', background: '#0a0f1f', panel: '#131c33', text: '#e8eeff' };
+  const css = backgroundCss({
+    background: bg({ showInApp: true, showInPlayer: false, fit: 'stretch', dim: 0.5 }),
+    imageUrl: 'blob:a',
+    themeColors,
+  });
+  assert.ok(css.includes('ymc-backdrop{display:none;}'));
+  assert.ok(css.includes('ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;'));
+  assert.ok(css.includes('--ymc-bg-size:100% 100%'));
+  assert.ok(css.includes('html.ymc-app-bg,html.ymc-app-bg body{background-color:transparent!important;}'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-basic:rgba(10,15,31,0.55)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-content:rgba(19,28,51,0.72)!important'));
+  assert.ok(!css.includes('FullscreenPlayerDesktop_root'));
+
+  const lightSystem = backgroundCss({
+    background: bg({ showInApp: true, showInPlayer: false }),
+    imageUrl: 'blob:a',
+    prefersLight: true,
+  });
+  assert.ok(lightSystem.includes('--ym-background-color-primary-enabled-basic:rgba(245,245,245,0.55)!important'));
+});
