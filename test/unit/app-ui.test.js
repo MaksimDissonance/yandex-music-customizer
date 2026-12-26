@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Customizer } from '../../src/plugin/app.js';
+import { createTestEnv, pressKey as key, shadowOf as shadow } from '../helpers/env.js';
+
+test('init mounts the shadow UI with trigger and closed panel', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  const orig = app.openPanel.bind(app);
+  let openCalls = 0;
+  app.openPanel = (...args) => { openCalls += 1; return orig(...args); };
+  await app.init();
+
+  const host = env.doc.querySelector('ymc-customizer');
+  assert.ok(host, 'host element exists');
+  assert.ok(host.shadowRoot, 'open shadow root');
+  assert.equal(openCalls, 0, 'init must not rerender through openPanel');
+  assert.ok(shadow(app).querySelector('[data-trigger]'));
+  assert.ok(shadow(app).querySelector('[data-panel]'));
+  assert.equal(app.getViewState().panelOpen, false);
+  assert.equal(app.getViewState().theme.mode, 'original');
+  assert.equal(env.doc.getElementById('ymc-theme'), null);
+});
+
+test('Ctrl+Shift+Y toggles the panel, Escape and close button close it', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+
+  const ev1 = key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  assert.equal(ev1.defaultPrevented, true);
+  assert.equal(app.getViewState().panelOpen, true);
+  assert.ok(shadow(app).querySelector('.drawer.is-open'));
+
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  assert.equal(app.getViewState().panelOpen, false);
+
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  key(env.win, 'Escape', { key: 'Escape' });
+  assert.equal(app.getViewState().panelOpen, false);
+
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  shadow(app).querySelector('[data-action="close"]').click();
+  assert.equal(app.getViewState().panelOpen, false);
+});
+
+test('preset card applies theme CSS and theme-original removes it', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+
+  shadow(app).querySelector('[data-action="preset"][data-preset="midnight"]').click();
+  assert.equal(app.getViewState().theme.mode, 'preset');
+  assert.equal(app.getViewState().theme.presetId, 'midnight');
+  const style = env.doc.getElementById('ymc-theme');
+  assert.ok(style.textContent.includes('#0a0f1f'));
+  assert.ok(style.textContent.includes('--ym-controls-color-primary-default-enabled:#7aa2ff!important'));
+
+  shadow(app).querySelector('[data-action="theme-original"]').click();
+  assert.equal(app.getViewState().theme.mode, 'original');
+  assert.equal(env.doc.getElementById('ymc-theme'), null);
+});
+
+test('color inputs switch to custom mode, validate hex and revert invalid input', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+
+  const colorInput = shadow(app).querySelector('input[data-color="accent"]');
+  colorInput.value = '#00ff88';
+  colorInput.dispatchEvent(new env.win.Event('input', { bubbles: true }));
+  assert.equal(app.getViewState().theme.mode, 'custom');
+  assert.equal(app.getViewState().colors.accent, '#00ff88');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#00ff88'));
+  assert.equal(shadow(app).querySelector('input[data-hex="accent"]').value, '#00ff88');
+
+  const hexInput = shadow(app).querySelector('input[data-hex="accent"]');
+  hexInput.value = '#12zzzz';
+  hexInput.dispatchEvent(new env.win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().colors.accent, '#00ff88');
+  assert.equal(shadow(app).querySelector('input[data-hex="accent"]').value, '#00ff88');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#00ff88'));
+
+  const hexInput2 = shadow(app).querySelector('input[data-hex="accent"]');
+  hexInput2.value = '#123456';
+  hexInput2.dispatchEvent(new env.win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().colors.accent, '#123456');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#123456'));
+  assert.equal(shadow(app).querySelector('input[data-color="accent"]').value, '#123456');
+});
+
+test('theme persists in storage and is restored on the next init', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  app.selectPreset('emerald');
+  app.setCustomColor('text', '#fefefe');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#fefefe'));
+
+  const app2 = new Customizer(env.deps);
+  await app2.init();
+  assert.equal(app2.getViewState().theme.mode, 'custom');
+  assert.equal(app2.getViewState().colors.text, '#fefefe');
+  assert.equal(app2.getViewState().colors.accent, '#3ddc97');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#3ddc97'));
+  assert.equal(env.doc.querySelectorAll('ymc-customizer').length, 1, 'second host replaces the old one');
+});
