@@ -69,7 +69,14 @@ export class Customizer {
     this.version = deps.version ?? '1.0.0';
 
     this.settings = createDefaultSettings();
-    this.uiState = { panelOpen: false, picking: false, activeTab: 'theme', editingSurfaceId: null };
+    this.uiState = {
+      panelOpen: false,
+      picking: false,
+      activeTab: 'theme',
+      editingSurfaceId: null,
+      elementsMode: 'hide',
+      scrollToTop: true,
+    };
     this.message = null;
     this.ui = null;
     this.hostElement = null;
@@ -197,6 +204,8 @@ export class Customizer {
       surfacePresets: SURFACE_PRESETS,
       editingSurfaceId: this.uiState.editingSurfaceId,
       editingSurface: this._editingSurfaceView(),
+      elementsMode: this.uiState.elementsMode === 'move' ? 'move' : 'hide',
+      scrollToTop: Boolean(this.uiState.scrollToTop),
       moveEntries: this.settings.move.entries,
       moving: this.moveState ? {
         phase: this.moveState.phase,
@@ -222,6 +231,7 @@ export class Customizer {
   openPanel(tab) {
     if (TABS.has(tab)) this.uiState.activeTab = tab;
     this.uiState.panelOpen = true;
+    this.uiState.scrollToTop = true;
     this.ui?.render();
   }
 
@@ -238,6 +248,15 @@ export class Customizer {
   setTab(tab) {
     if (!TABS.has(tab)) return;
     this.uiState.activeTab = tab;
+    this.uiState.scrollToTop = true;
+    this.ui?.render();
+  }
+
+  setElementsMode(mode) {
+    const next = mode === 'move' ? 'move' : 'hide';
+    if (this.uiState.elementsMode === next) return;
+    this.uiState.elementsMode = next;
+    this.uiState.scrollToTop = true;
     this.ui?.render();
   }
 
@@ -331,6 +350,8 @@ export class Customizer {
     this.uiState.picking = false;
     this.uiState.activeTab = 'theme';
     this.uiState.editingSurfaceId = null;
+    this.uiState.elementsMode = 'hide';
+    this.uiState.scrollToTop = true;
     this.message = null;
     try {
       await deleteBackgroundBlob(this.idb);
@@ -614,8 +635,10 @@ export class Customizer {
       name,
       selector,
       fit: 'cover',
-      color: '#000000',
-      strength: 0.35,
+      // A fresh surface is immediately visible: a blue tint on the chosen area shows
+      // right away that it worked, then the user can replace it with a picture or colour.
+      color: '#2563eb',
+      strength: 0.45,
       blur: 0,
       radius: 0,
       enabled: true,
@@ -659,6 +682,7 @@ export class Customizer {
       this.uiState.editingSurfaceId = existing.id;
       this.uiState.panelOpen = true;
       this.uiState.activeTab = 'background';
+      this.uiState.scrollToTop = true;
       this.message = null;
       this.ui?.render();
       return existing;
@@ -672,7 +696,8 @@ export class Customizer {
     this.uiState.editingSurfaceId = surface.id;
     this.uiState.panelOpen = true;
     this.uiState.activeTab = 'background';
-    this.message = { type: 'success', text: `Фон «${preset.name}» добавлен. Загрузи картинку или выбери цвет.` };
+    this.uiState.scrollToTop = true;
+    this.message = { type: 'success', text: `Фон «${preset.name}» добавлен. Теперь выбери картинку или цвет — изменения видны сразу.` };
     this._applySurfaces();
     this._save();
     this.ui?.render();
@@ -682,12 +707,14 @@ export class Customizer {
   openSurfaceEditor(id) {
     if (!this._findSurface(id)) return;
     this.uiState.editingSurfaceId = id;
+    this.uiState.scrollToTop = true;
     this.message = null;
     this.ui?.render();
   }
 
   closeSurfaceEditor() {
     this.uiState.editingSurfaceId = null;
+    this.uiState.scrollToTop = true;
     this.message = null;
     this.ui?.render();
   }
@@ -715,6 +742,7 @@ export class Customizer {
     this.uiState.picking = false;
     this.uiState.panelOpen = true;
     this.uiState.activeTab = 'background';
+    this.uiState.scrollToTop = true;
     try {
       const selector = generateSelector(el, this.doc);
       if (!isValidSelector(selector, this.doc)) throw new Error('Построенный CSS-селектор не прошёл проверку.');
@@ -730,7 +758,7 @@ export class Customizer {
         const surface = this._createSurface(this._surfaceNameFor(el), selector);
         surfaces.push(surface);
         this.uiState.editingSurfaceId = surface.id;
-        this.message = { type: 'success', text: `Фон «${surface.name}» добавлен. Загрузи картинку или выбери цвет.` };
+        this.message = { type: 'success', text: `Фон «${surface.name}» добавлен. Теперь выбери картинку или цвет — изменения видны сразу.` };
         this._applySurfaces();
         this._save();
       }
@@ -1238,6 +1266,7 @@ export class Customizer {
     if (this.uiState.picking) return;
     this.message = null;
     this._pickMode = 'hide';
+    this.uiState.elementsMode = 'hide';
     this.uiState.picking = true;
     this.uiState.panelOpen = false;
     this.ui?.setPickerHighlight(null);
@@ -1266,6 +1295,8 @@ export class Customizer {
     this.uiState.picking = false;
     this.uiState.panelOpen = true;
     this.uiState.activeTab = mode === 'surface' ? 'background' : 'buttons';
+    if (mode !== 'surface') this.uiState.elementsMode = 'hide';
+    this.uiState.scrollToTop = true;
     this.ui?.setPickerHighlight(null);
     this.ui?.render();
   }
@@ -1362,12 +1393,16 @@ export class Customizer {
       this.uiState.picking = false;
       this.uiState.panelOpen = true;
       this.uiState.activeTab = 'buttons';
+      this.uiState.elementsMode = 'hide';
+      this.uiState.scrollToTop = true;
       this._applyHidden();
       this._save();
     } catch (error) {
       this.uiState.picking = false;
       this.uiState.panelOpen = true;
       this.uiState.activeTab = 'buttons';
+      this.uiState.elementsMode = 'hide';
+      this.uiState.scrollToTop = true;
       this.message = { type: 'error', text: 'Не удалось скрыть этот элемент. Попробуй выбрать другой.' };
       console.error('[YMC] pick failed', error);
     }
@@ -1378,15 +1413,16 @@ export class Customizer {
   // ---------- Moving elements ----------
 
   _pickHintText() {
-    if (this.moveState) return 'Перетаскивай элемент мышью или стрелками · Enter — сохранить · Esc — отмена';
-    if (this._pickMode === 'surface') return 'Кликни по фону или панели, чтобы настроить его';
-    if (this._pickMode === 'move') return 'Кликни по элементу, чтобы двигать его';
+    if (this.moveState) return 'Перетаскивай элемент мышью или двигай стрелками · Enter — сохранить';
+    if (this._pickMode === 'surface') return 'Кликни по любой панели или фону, который хочешь изменить';
+    if (this._pickMode === 'move') return 'Кликни по элементу, который хочешь двигать';
     return 'Кликни по кнопке, чтобы скрыть её';
   }
 
   startMovePick(id = null) {
     if (this.uiState.picking || this.moveState) return false;
     this.message = null;
+    this.uiState.elementsMode = 'move';
     if (id) {
       const entry = this.settings.move.entries.find((item) => item.id === id);
       if (!entry) return false;
@@ -1399,6 +1435,7 @@ export class Customizer {
       if (!el) {
         this.uiState.panelOpen = true;
         this.uiState.activeTab = 'buttons';
+        this.uiState.scrollToTop = true;
         this._setError('Элемент не найден на этом экране. Открой экран, где он находится, и попробуй снова.');
         return false;
       }
@@ -1410,6 +1447,7 @@ export class Customizer {
     this.uiState.picking = true;
     this.uiState.panelOpen = false;
     this.uiState.activeTab = 'buttons';
+    this.uiState.elementsMode = 'move';
     this.ui?.setPickerHighlight(null);
     this.ui?.render();
     this.pickerStop = startPicker({
@@ -1444,6 +1482,8 @@ export class Customizer {
       this.uiState.picking = false;
       this.uiState.panelOpen = true;
       this.uiState.activeTab = 'buttons';
+      this.uiState.elementsMode = 'move';
+      this.uiState.scrollToTop = true;
       this.message = { type: 'error', text: 'Не удалось выбрать элемент для перемещения. Попробуй другой.' };
       console.error('[YMC] move pick failed', error);
       this.ui?.setPickerHighlight(null);
@@ -1629,6 +1669,8 @@ export class Customizer {
       this.uiState.picking = false;
       this.uiState.panelOpen = true;
       this.uiState.activeTab = 'buttons';
+      this.uiState.elementsMode = 'move';
+      this.uiState.scrollToTop = true;
       this.message = { type: 'error', text: `Достигнут лимит перемещённых элементов (${MAX_MOVE_ENTRIES}). Удали что-нибудь из списка.` };
       this.ui?.setPickerHighlight(null);
       this.ui?.render();
@@ -1640,6 +1682,8 @@ export class Customizer {
     this.uiState.picking = false;
     this.uiState.panelOpen = true;
     this.uiState.activeTab = 'buttons';
+    this.uiState.elementsMode = 'move';
+    this.uiState.scrollToTop = true;
     this.message = { type: 'success', text: `Элемент перемещён: ${entry.label}` };
     this._applyMoves();
     this._save();
@@ -1655,6 +1699,8 @@ export class Customizer {
     this.uiState.picking = false;
     this.uiState.panelOpen = true;
     this.uiState.activeTab = 'buttons';
+    this.uiState.elementsMode = 'move';
+    this.uiState.scrollToTop = true;
     this.message = null;
     this.ui?.setPickerHighlight(null);
     this.ui?.render();

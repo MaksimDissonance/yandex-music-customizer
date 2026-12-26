@@ -33,7 +33,19 @@ const ICON_PATHS = {
   layout: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M3 10h18M9 10v10"/>',
   move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  arrowLeft: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
 };
+
+const SURFACE_SWATCHES = [
+  ['#2563eb', 'Синий'],
+  ['#7c3aed', 'Фиолетовый'],
+  ['#db2777', 'Розовый'],
+  ['#ea580c', 'Оранжевый'],
+  ['#16a34a', 'Зелёный'],
+  ['#0f172a', 'Тёмный'],
+  ['#ffffff', 'Белый'],
+];
 
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -121,7 +133,8 @@ function toggleRow({ dataAttr, key, label, sub, checked }) {
   </label>`;
 }
 
-function surfaceEditor(editing) {
+function surfaceEditorScreen(s) {
+  const editing = s.editingSurface;
   const fits = [
     ['cover', 'Заполнить'],
     ['contain', 'Вписать'],
@@ -132,89 +145,110 @@ function surfaceEditor(editing) {
        <span class="dropzone-badge">${esc(editing.meta?.name ?? 'Картинка')} · нажми, чтобы заменить</span>`
     : `<span class="dropzone-icon">${icon('upload', 20)}</span>
        <span class="dropzone-title">Загрузить картинку</span>
-       <span class="dropzone-sub">PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+       <span class="dropzone-sub">Нажми или перетащи файл: PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+  const swatches = SURFACE_SWATCHES.map(([value, label]) => `<button type="button" class="swatch${editing.color === value ? ' is-active' : ''}" data-action="surface-swatch" data-color="${value}" style="background:${value}" aria-label="Цвет: ${esc(label)}" title="${esc(label)}"></button>`).join('');
 
-  return `<div class="surface-editor" data-surface-editor data-surface-id="${esc(editing.id)}">
-      <div class="surface-editor-head">
-        <input class="surface-name-input" type="text" data-surface-name value="${esc(editing.name)}" maxlength="80" aria-label="Название фона" placeholder="Название фона">
-        <button type="button" class="icon-btn" data-action="surface-editor-close" aria-label="Закрыть редактор" title="Готово">${icon('x', 16)}</button>
+  return `
+    <div class="surface-editor-screen" data-surface-editor data-surface-id="${esc(editing.id)}">
+      <button type="button" class="back-btn" data-action="surface-editor-close">${icon('arrowLeft', 16)}<span>Все фоны</span></button>
+      <input class="surface-name-input" type="text" data-surface-name value="${esc(editing.name)}" maxlength="80" aria-label="Название фона" placeholder="Название фона">
+      <p class="hint" style="margin:6px 2px 0">Изменения применяются сразу — посмотри на приложение слева.</p>
+
+      <div class="editor-block">
+        <div class="editor-step"><span class="step-num">1</span><span class="step-title">Картинка</span></div>
+        <div class="dropzone surface-dropzone${editing.hasImage ? ' has-image' : ''}" data-surface-dropzone data-action="surface-pick-file" role="button" tabindex="0" aria-label="Загрузить картинку для фона">${dropzone}</div>
+        ${editing.hasImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="surface-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="surface-remove-image">Убрать картинку</button></div>' : ''}
+        <input class="file-input" data-surface-file-input data-surface-id="${esc(editing.id)}" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
       </div>
-      <div class="entry-selector surface-editor-selector" title="${esc(editing.selector)}">${esc(editing.selector)}</div>
-      <div class="dropzone surface-dropzone${editing.hasImage ? ' has-image' : ''}" data-surface-dropzone data-action="surface-pick-file" role="button" tabindex="0" aria-label="Выбрать картинку для фона элемента">${dropzone}</div>
-      ${editing.hasImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="surface-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="surface-remove-image">Убрать картинку</button></div>' : ''}
-      <input class="file-input" data-surface-file-input data-surface-id="${esc(editing.id)}" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
-      <p class="hint" style="margin-top:9px">Без картинки фон заливается цветом ниже; при нулевой силе — становится прозрачным.</p>
-      <div class="color-row">
-        <span class="color-name">Цвет и тон</span>
-        <span class="color-picker"><input type="color" data-surface-color value="${esc(editing.color)}" aria-label="Цвет фона: выбрать"></span>
-        <input class="hex-input" type="text" data-surface-color-hex value="${esc(editing.color)}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Цвет фона: hex">
+
+      <div class="editor-block">
+        <div class="editor-step"><span class="step-num">2</span><span class="step-title">Цвет</span></div>
+        <p class="hint" style="margin-bottom:8px">${editing.hasImage ? 'Цвет накладывается поверх картинки как тонировка.' : 'Без картинки цвет заливает фон. При силе 0% фон становится прозрачным.'}</p>
+        <div class="swatches" role="group" aria-label="Быстрый цвет">${swatches}</div>
+        <div class="color-row">
+          <span class="color-name">Свой цвет</span>
+          <span class="color-picker"><input type="color" data-surface-color value="${esc(editing.color)}" aria-label="Цвет фона: выбрать"></span>
+          <input class="hex-input" type="text" data-surface-color-hex value="${esc(editing.color)}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Цвет фона: hex">
+        </div>
+        <div class="range-row">
+          <div class="range-head"><label class="range-label" for="ymc-surface-strength">Сила тона</label><span class="range-value" data-surface-value="strength">${Math.round(editing.strength * 100)}%</span></div>
+          <input id="ymc-surface-strength" type="range" min="0" max="1" step="0.05" value="${editing.strength}" data-surface-range="strength">
+        </div>
       </div>
-      <div class="range-row">
-        <div class="range-head"><label class="range-label" for="ymc-surface-strength">Сила тона</label><span class="range-value" data-surface-value="strength">${Math.round(editing.strength * 100)}%</span></div>
-        <input id="ymc-surface-strength" type="range" min="0" max="1" step="0.05" value="${editing.strength}" data-surface-range="strength">
+
+      <div class="editor-block">
+        <div class="editor-step"><span class="step-num">3</span><span class="step-title">Форма и эффекты</span></div>
+        <div class="range-row">
+          <div class="range-head"><label class="range-label" for="ymc-surface-blur">Размытие картинки</label><span class="range-value" data-surface-value="blur">${Math.round(editing.blur)} px</span></div>
+          <input id="ymc-surface-blur" type="range" min="0" max="30" step="1" value="${editing.blur}" data-surface-range="blur">
+        </div>
+        <div class="range-row">
+          <div class="range-head"><label class="range-label" for="ymc-surface-radius">Скругление углов</label><span class="range-value" data-surface-value="radius">${Math.round(editing.radius)} px</span></div>
+          <input id="ymc-surface-radius" type="range" min="0" max="48" step="1" value="${editing.radius}" data-surface-range="radius">
+        </div>
+        <div class="surface-editor-label">Как вписать картинку</div>
+        <div class="segmented" role="group" aria-label="Заполнение фона элемента">${fits}</div>
       </div>
-      <div class="range-row">
-        <div class="range-head"><label class="range-label" for="ymc-surface-blur">Размытие</label><span class="range-value" data-surface-value="blur">${Math.round(editing.blur)} px</span></div>
-        <input id="ymc-surface-blur" type="range" min="0" max="30" step="1" value="${editing.blur}" data-surface-range="blur">
+
+      <label class="toggle-row" style="margin-top:12px">
+        <span class="toggle-text"><span class="toggle-label">Показывать фон</span><span class="toggle-sub">Выключи, чтобы временно вернуть исходный вид</span></span>
+        <span class="switch"><input type="checkbox" data-surface-enabled${editing.enabled ? ' checked' : ''}><span></span></span>
+      </label>
+
+      <div class="btn-row" style="margin-top:14px">
+        <button type="button" class="btn btn-primary btn-sm btn-block" data-action="surface-editor-close">Готово</button>
       </div>
-      <div class="range-row">
-        <div class="range-head"><label class="range-label" for="ymc-surface-radius">Скругление</label><span class="range-value" data-surface-value="radius">${Math.round(editing.radius)} px</span></div>
-        <input id="ymc-surface-radius" type="range" min="0" max="48" step="1" value="${editing.radius}" data-surface-range="radius">
-      </div>
-      <div class="surface-editor-label">Как вписать</div>
-      <div class="segmented" role="group" aria-label="Заполнение фона элемента">${fits}</div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-outline btn-sm" data-action="surface-reset">Сбросить настройки</button>
-        <button type="button" class="btn btn-primary btn-sm" data-action="surface-editor-close">Готово</button>
+      <div class="editor-foot">
+        <button type="button" class="link-btn" data-action="surface-reset">${icon('reset', 14)}<span>Сбросить настройки</span></button>
+        <button type="button" class="link-btn danger" data-action="surface-delete">${icon('trash', 14)}<span>Удалить фон</span></button>
       </div>
     </div>`;
 }
 
-function surfacesSection(s) {
+function surfacesOverview(s) {
   const surfaces = s.surfaceViews ?? s.surfaces ?? [];
   const presets = s.surfacePresets ?? [];
-  const editing = s.editingSurface ?? null;
-  const presetButtons = presets.map((preset) => {
-    const added = surfaces.some((item) => item.selector === preset.selector);
-    return `<button type="button" class="chip${added ? ' is-added' : ''}" data-action="surface-preset" data-preset="${esc(preset.id)}" title="${esc(preset.hint)}">${icon(added ? 'check' : 'plus', 12, 2.4)}<span>${esc(preset.name)}</span></button>`;
-  }).join('');
-  const rows = surfaces.map((item) => {
-    const active = editing && editing.id === item.id;
+  const myRows = surfaces.map((item) => {
     const thumb = item.thumbUrl
       ? `<img class="surface-thumb" src="${esc(item.thumbUrl)}" alt="">`
       : `<span class="surface-thumb surface-swatch" style="background:${esc(item.color)}"></span>`;
-    return `<div class="entry surface-entry${active ? ' is-active' : ''}${item.enabled ? '' : ' is-disabled'}" data-surface-entry data-surface-id="${esc(item.id)}">
+    const status = `${item.hasImage ? 'картинка' : 'цвет'}${item.enabled ? '' : ' · выключен'}`;
+    return `<button type="button" class="my-surface" data-action="surface-edit" data-surface-id="${esc(item.id)}" data-surface-entry>
         ${thumb}
-        <button type="button" class="surface-main" data-action="surface-edit" data-surface-id="${esc(item.id)}" title="Настроить фон">
-          <span class="entry-label" data-surface-label>${esc(item.name)}</span>
-          <span class="entry-selector">${esc(item.selector)}</span>
-        </button>
-        <button type="button" class="entry-btn" data-action="surface-toggle" data-surface-id="${esc(item.id)}" aria-label="${item.enabled ? 'Выключить фон' : 'Включить фон'}" title="${item.enabled ? 'Выключить' : 'Включить'}">${icon(item.enabled ? 'eye' : 'eyeOff', 15)}</button>
-        <button type="button" class="entry-btn danger" data-action="surface-delete" data-surface-id="${esc(item.id)}" aria-label="Удалить фон" title="Удалить">${icon('trash', 15)}</button>
-      </div>`;
+        <span class="my-surface-info">
+          <span class="my-surface-name" data-surface-label>${esc(item.name)}</span>
+          <span class="my-surface-sub">${status}</span>
+        </span>
+        <span class="my-surface-arrow">${icon('chevron', 16)}</span>
+      </button>`;
+  }).join('');
+  const presetCards = presets.map((preset) => {
+    const added = surfaces.some((item) => item.selector === preset.selector);
+    return `<button type="button" class="surface-card${added ? ' is-added' : ''}" data-action="surface-preset" data-preset="${esc(preset.id)}" title="${esc(preset.hint)}">
+        <span class="surface-card-plus">${icon(added ? 'check' : 'plus', 13, 2.4)}</span>
+        <span class="surface-card-name">${esc(preset.name)}</span>
+      </button>`;
   }).join('');
 
   return `
     <div class="section" data-surfaces-section>
-      <div class="section-head">
-        <h3 class="section-title">Свои фоны элементов</h3>
-        ${surfaces.length ? `<span class="count-chip">${surfaces.length}</span>` : ''}
-      </div>
-      <p class="hint" style="margin-bottom:9px">Каждый фон приложения настраивается отдельно: своя картинка или цвет, вписывание, размытие и скругление. Добавь готовый фон или выбери любой фон на экране.</p>
-      <div class="chips" role="group" aria-label="Готовые фоны">${presetButtons}</div>
+      <h3 class="section-title">Фоны элементов</h3>
+      <p class="hint" style="margin-bottom:10px">Поставь свою картинку или цвет на любой фон приложения по отдельности: панель плеера, меню, шапку, лист трека и другое.</p>
+      ${surfaces.length ? `<div class="my-surfaces">${myRows}</div>` : ''}
+      <div class="surface-editor-label">Добавить готовый фон</div>
+      <div class="surface-grid" role="group" aria-label="Готовые фоны">${presetCards}</div>
       <button type="button" class="pick-cta pick-cta-compact" data-action="surface-pick">
         <span class="pick-cta-icon">${icon('crosshair', 18)}</span>
         <span class="pick-cta-text">
           <span class="pick-cta-title">Выбрать фон на экране</span>
-          <span class="pick-cta-sub">Кликни по любой панели или подложке — её фон станет настраиваемым</span>
+          <span class="pick-cta-sub">Кликни по любой панели или подложке — откроется настройка этого фона</span>
         </span>
       </button>
-      ${surfaces.length ? `<div class="entries surface-list">${rows}</div>` : '<div class="empty">Пока своих фонов нет. Добавь готовый фон или выбери фон на экране.</div>'}
-      ${editing ? surfaceEditor(editing) : ''}
     </div>`;
 }
 
 function backgroundTab(s) {
+  if (s.editingSurface) return surfaceEditorScreen(s);
   const bg = s.background;
   const source = bg.source === 'custom' ? 'custom' : 'cover';
   const meta = bg.meta;
@@ -312,30 +346,20 @@ function backgroundTab(s) {
 
   return `
     <div class="section">
-      <h3 class="section-title">Для каждой песни</h3>
+      <h3 class="section-title">Фон приложения</h3>
       <div class="segmented two" role="group" aria-label="Источник фона">${sourceButtons}</div>
       <p class="hint" style="margin-top:9px">${sourceHint}</p>
       <p class="hint" style="margin-top:5px">Сейчас: <strong>${esc(effectiveLabel)}</strong>.</p>
-    </div>
-    <div class="section">
-      <h3 class="section-title">Сейчас играет</h3>
-      ${nowPlaying}
+      <div style="margin-top:10px">${nowPlaying}</div>
     </div>
     ${customSections}
-    ${surfacesSection(s)}
     <div class="section">
-      <h3 class="section-title">Где показывать</h3>
-      ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Заменить цвет, который берётся из обложки', checked: bg.showInPlayer })}
-      ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон везде: все экраны, панели, плеер и полноэкранный режим', checked: bg.showInApp })}
-      <p class="hint" style="margin-top:8px">«Всё приложение» показывает фон на каждой странице и панели, включая полноэкранный плеер. Картинки и настройки хранятся локально в профиле Яндекс Музыки и никуда не отправляются.</p>
-    </div>
-    <div class="section">
-      <h3 class="section-title">Как вписать</h3>
+      <h3 class="section-title">Где и как показывать</h3>
+      ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Экран «Плеер на весь экран»', checked: bg.showInPlayer })}
+      ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон везде: все экраны, панели и плеер', checked: bg.showInApp })}
+      <p class="hint" style="margin:8px 2px 12px">«Всё приложение» включает и полноэкранный плеер. Картинки хранятся локально и никуда не отправляются.</p>
       <div class="segmented" role="group" aria-label="Заполнение фона">${fits}</div>
-    </div>
-    <div class="section">
-      <h3 class="section-title">Эффекты</h3>
-      <div class="range-row">
+      <div class="range-row" style="margin-top:12px">
         <div class="range-head"><label class="range-label" for="ymc-dim">Затемнение</label><span class="range-value" data-range-value="dim">${Math.round(bg.dim * 100)}%</span></div>
         <input id="ymc-dim" type="range" min="0" max="0.8" step="0.01" value="${bg.dim}" data-range="dim">
       </div>
@@ -343,10 +367,20 @@ function backgroundTab(s) {
         <div class="range-head"><label class="range-label" for="ymc-blur">Размытие</label><span class="range-value" data-range-value="blur">${Math.round(bg.blur)} px</span></div>
         <input id="ymc-blur" type="range" min="0" max="20" step="1" value="${bg.blur}" data-range="blur">
       </div>
-    </div>`;
+    </div>
+    ${surfacesOverview(s)}`;
+}
+
+function elementsModeSwitch(mode) {
+  const modes = [
+    ['hide', 'Скрыть', 'eyeOff'],
+    ['move', 'Двигать', 'move'],
+  ];
+  return `<div class="mode-switch" role="tablist" aria-label="Что сделать с элементом">${modes.map(([value, label, iconName]) => `<button type="button" role="tab" class="mode-btn${mode === value ? ' is-active' : ''}" data-action="elements-mode" data-mode="${value}" aria-selected="${mode === value}">${icon(iconName, 16)}<span>${label}</span></button>`).join('')}</div>`;
 }
 
 function buttonsTab(s) {
+  const mode = s.elementsMode === 'move' ? 'move' : 'hide';
   const entries = s.entries ?? [];
   const moves = s.moveEntries ?? [];
   const list = entries.length
@@ -359,7 +393,7 @@ function buttonsTab(s) {
           <button type="button" class="entry-btn" data-action="entry-toggle" data-entry-id="${esc(entry.id)}" aria-label="${entry.enabled ? 'Показать элемент' : 'Скрыть элемент снова'}" title="${entry.enabled ? 'Показать' : 'Скрыть снова'}">${icon(entry.enabled ? 'eye' : 'eyeOff', 15)}</button>
           <button type="button" class="entry-btn danger" data-action="entry-delete" data-entry-id="${esc(entry.id)}" aria-label="Удалить из списка" title="Удалить">${icon('trash', 15)}</button>
         </div>`).join('')}</div>`
-    : '<div class="empty">Пока ничего не скрыто.<br>Выбери кнопку выше — она появится здесь, и её можно будет вернуть.</div>';
+    : '<div class="empty">Пока ничего не скрыто.<br>Нажми «Выбрать кнопку» и кликни по ненужному элементу.</div>';
 
   const moveRows = moves.length
     ? `<div class="entries">${moves.map((entry) => `
@@ -373,44 +407,46 @@ function buttonsTab(s) {
           <button type="button" class="entry-btn" data-action="move-reset" data-move-id="${esc(entry.id)}" aria-label="Сбросить положение" title="Сбросить">${icon('reset', 15)}</button>
           <button type="button" class="entry-btn danger" data-action="move-delete" data-move-id="${esc(entry.id)}" aria-label="Удалить перемещение" title="Удалить">${icon('trash', 15)}</button>
         </div>`).join('')}</div>`
-    : '<div class="empty">Пока ничего не двигали.<br>Выбери элемент — его можно перетащить мышью или сдвинуть стрелками.</div>';
+    : '<div class="empty">Пока ничего не двигали.<br>Нажми «Выбрать элемент» и кликни по нему.</div>';
+
+  const hideBody = `
+    <button type="button" class="pick-cta" data-action="pick-start">
+      <span class="pick-cta-icon">${icon('eyeOff', 18)}</span>
+      <span class="pick-cta-text">
+        <span class="pick-cta-title">Выбрать кнопку</span>
+        <span class="pick-cta-sub">Кликни по ненужному элементу в приложении — он исчезнет</span>
+      </span>
+    </button>
+    <p class="hint">Панель закроется и включится режим выбора. <span class="kbd">Esc</span> — отмена.</p>
+    <div class="section-subhead">
+      <h3 class="section-title">Скрытые элементы</h3>
+      ${entries.length ? '<button type="button" class="link-btn" data-action="clear-entries">Очистить всё</button>' : ''}
+    </div>
+    ${list}`;
+
+  const moveBody = `
+    <button type="button" class="pick-cta pick-cta-alt" data-action="move-pick">
+      <span class="pick-cta-icon">${icon('move', 18)}</span>
+      <span class="pick-cta-text">
+        <span class="pick-cta-title">Выбрать элемент</span>
+        <span class="pick-cta-sub">Кликни по кнопке, иконке или блоку — потом перетаскивай мышью</span>
+      </span>
+    </button>
+    <ol class="steps">
+      <li>Кликни по элементу в приложении.</li>
+      <li>Перетащи его мышью или сдвинь стрелками (Shift — шаг 10 px).</li>
+      <li>Нажми «Готово» внизу или <span class="kbd">Enter</span>. <span class="kbd">Esc</span> — отмена.</li>
+    </ol>
+    <div class="section-subhead">
+      <h3 class="section-title">Перемещённые элементы</h3>
+      ${moves.length ? `<span class="count-chip">${moves.length}</span>` : ''}
+    </div>
+    ${moveRows}`;
 
   return `
     <div class="section">
-      <h3 class="section-title">Скрыть элемент</h3>
-      <button type="button" class="pick-cta" data-action="pick-start">
-        <span class="pick-cta-icon">${icon('crosshair', 18)}</span>
-        <span class="pick-cta-text">
-          <span class="pick-cta-title">Выбрать кнопку</span>
-          <span class="pick-cta-sub">Кликни по ней в интерфейсе — она исчезнет</span>
-        </span>
-      </button>
-      <p class="hint">Панель закроется и включится режим выбора. Нажми <span class="kbd">Esc</span>, чтобы отменить.</p>
-    </div>
-    <div class="section">
-      <div class="section-head">
-        <h3 class="section-title">Скрытые элементы</h3>
-        ${entries.length ? '<button type="button" class="link-btn" data-action="clear-entries">Очистить всё</button>' : ''}
-      </div>
-      ${list}
-    </div>
-    <div class="section">
-      <h3 class="section-title">Двигать элемент</h3>
-      <button type="button" class="pick-cta pick-cta-alt" data-action="move-pick">
-        <span class="pick-cta-icon">${icon('move', 18)}</span>
-        <span class="pick-cta-text">
-          <span class="pick-cta-title">Выбрать элемент</span>
-          <span class="pick-cta-sub">Кликни по нему — потом перетаскивай мышью или сдвигай стрелками</span>
-        </span>
-      </button>
-      <p class="hint">Подойдут кнопки, иконки, блоки и целые панели. <span class="kbd">Enter</span> — сохранить, <span class="kbd">Esc</span> — отмена, <span class="kbd">Shift</span> + стрелки — шаг 10 px.</p>
-    </div>
-    <div class="section">
-      <div class="section-head">
-        <h3 class="section-title">Перемещённые элементы</h3>
-        ${moves.length ? `<span class="count-chip">${moves.length}</span>` : ''}
-      </div>
-      ${moveRows}
+      ${elementsModeSwitch(mode)}
+      <div style="margin-top:12px">${mode === 'move' ? moveBody : hideBody}</div>
     </div>`;
 }
 
@@ -510,6 +546,8 @@ export function createUi(app) {
   function render() {
     const state = app.getViewState();
     syncAppearance(state);
+    const prevContent = shadow.querySelector('[data-content]');
+    const prevScroll = prevContent ? prevContent.scrollTop : 0;
     let content;
     if (state.activeTab === 'background') content = backgroundTab(state);
     else if (state.activeTab === 'buttons') content = buttonsTab(state);
@@ -559,6 +597,9 @@ export function createUi(app) {
       </div>` : ''}
       ${state.picking ? `<div class="pick-hint" data-pick-hint>${icon('crosshair', 16)}<span>${esc(state.pickHint || 'Кликни по кнопке, чтобы скрыть её')}</span><span class="kbd">Esc</span></div>` : ''}
       <div class="pick-box" data-pick-box></div>`;
+    const nextContent = shadow.querySelector('[data-content]');
+    if (nextContent) nextContent.scrollTop = state.scrollToTop ? 0 : prevScroll;
+    if (state.scrollToTop && app.uiState) app.uiState.scrollToTop = false;
     applyPickerHighlight();
   }
 
@@ -628,12 +669,23 @@ export function createUi(app) {
       case 'surface-preset': app.addSurfacePreset(target.dataset.preset); break;
       case 'surface-pick': app.startSurfacePick(); break;
       case 'surface-edit': app.openSurfaceEditor(target.dataset.surfaceId); break;
+      case 'surface-swatch': {
+        const id = currentEditorId(target);
+        if (id) {
+          const surface = app.getViewState().background.surfaces.find((item) => item.id === id);
+          const patch = { color: target.dataset.color };
+          if (surface && !surface.meta && surface.strength <= 0.01) patch.strength = 0.5;
+          app.setSurfaceOption(id, patch);
+        }
+        break;
+      }
+      case 'elements-mode': app.setElementsMode(target.dataset.mode); break;
       case 'surface-toggle': {
         const surface = app.getViewState().surfaceViews?.find((item) => item.id === target.dataset.surfaceId);
         if (surface) app.setSurfaceOption(surface.id, { enabled: !surface.enabled });
         break;
       }
-      case 'surface-delete': app.removeSurface(target.dataset.surfaceId); break;
+      case 'surface-delete': app.removeSurface(target.dataset.surfaceId || currentEditorId(target)); break;
       case 'surface-editor-close': app.closeSurfaceEditor(); break;
       case 'surface-reset': app.resetSurface(currentEditorId(target)); break;
       case 'surface-remove-image': app.removeSurfaceImage(currentEditorId(target)); break;
@@ -745,6 +797,11 @@ export function createUi(app) {
     }
     if (target.matches?.('input[data-bg]')) {
       app.setBackgroundOption({ [target.dataset.bg]: target.checked });
+      return;
+    }
+    if (target.matches?.('input[data-surface-enabled]')) {
+      const id = currentEditorId(target);
+      if (id) app.setSurfaceOption(id, { enabled: target.checked });
       return;
     }
     if (target.matches?.('input[data-surface-color-hex]')) {

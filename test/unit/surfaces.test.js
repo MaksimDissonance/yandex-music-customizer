@@ -236,9 +236,9 @@ test('controller adds preset surfaces, customizes them, stores images and blur, 
   assert.equal(app.addSurfacePreset('content').id, created.id, 'existing preset just opens the editor');
   assert.equal(app.getViewState().background.surfaces.length, 1);
 
-  // Fill colour first.
+  // Fill colour first: a fresh surface is visibly blue so the change is obvious immediately.
   let css = env.doc.getElementById('ymc-surfaces')?.textContent ?? '';
-  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{background-image:none!important;background-color:rgba(0,0,0,0.35)!important;}'));
+  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{background-image:none!important;background-color:rgba(37,99,235,0.45)!important;}'));
 
   app.setSurfaceOption(created.id, { name: '  Моя область  ', color: '#112233', strength: 0.6, fit: 'contain', radius: 16 });
   const after = app.getViewState().background.surfaces[0];
@@ -359,7 +359,7 @@ test('surface picker adds a surface for any clicked background and reuses an exi
   assert.equal(state.background.surfaces[0].name, 'Основная область');
   assert.ok(state.editingSurfaceId);
   const css = env.doc.getElementById('ymc-surfaces').textContent;
-  assert.ok(css.includes(':root:root:root body > main:nth-of-type(1){background-image:none!important;background-color:rgba(0,0,0,0.35)!important;}'));
+  assert.ok(css.includes(':root:root:root body > main:nth-of-type(1){background-image:none!important;background-color:rgba(37,99,235,0.45)!important;}'));
 
   // Picking the same background again only reopens its editor.
   app.closeSurfaceEditor();
@@ -391,17 +391,18 @@ test('Background tab shows preset chips, surface editor and uploads / edits / de
 
   assert.ok(root.querySelectorAll('[data-action="surface-preset"]').length >= 6);
   assert.ok(root.querySelector('[data-action="surface-pick"]'));
-  assert.ok(root.querySelector('[data-surfaces-section] .empty'));
+  assert.equal(root.querySelector('[data-surface-entry]'), null, 'no custom surfaces yet');
+  assert.equal(root.querySelector('[data-surface-editor]'), null);
 
-  // Add the player-bar preset: editor appears with controls.
+  // Add the player-bar preset: the tab switches to a dedicated editor screen at the top.
   root.querySelector('[data-action="surface-preset"][data-preset="player"]').click();
-  const entry = root.querySelector('[data-surface-entry]');
-  assert.ok(entry);
-  assert.ok(entry.querySelector('[data-surface-label]').textContent.includes('Полоса плеера'));
-  const editor = root.querySelector('[data-surface-editor]');
-  assert.ok(editor);
+  let editor = root.querySelector('[data-surface-editor]');
+  assert.ok(editor, 'editor screen replaces the overview');
+  assert.equal(root.querySelector('[data-surface-entry]'), null, 'overview list is hidden while editing');
   const surfaceId = editor.dataset.surfaceId;
   assert.ok(surfaceId);
+  assert.equal(editor.querySelector('input[data-surface-name]').value, 'Полоса плеера');
+  assert.equal(root.querySelector('[data-content]').scrollTop, 0, 'editor is shown from the top');
 
   // Upload an image through the editor's file input.
   const input = editor.querySelector('[data-surface-file-input]');
@@ -411,7 +412,6 @@ test('Background tab shows preset chips, surface editor and uploads / edits / de
   await waitFor(() => Boolean(app.getViewState().editingSurface?.hasImage));
   await waitFor(() => Boolean(root.querySelector('[data-surface-preview]')));
   assert.equal(root.querySelector('[data-surface-preview]').getAttribute('src'), app.getViewState().editingSurface.imageUrl);
-  assert.ok(root.querySelector('[data-surface-entry] .surface-thumb').getAttribute('src').startsWith('blob:'));
 
   // Strength, colour, fit and radius controls drive the surface options.
   const strength = root.querySelector('input[data-surface-range="strength"]');
@@ -419,6 +419,11 @@ test('Background tab shows preset chips, surface editor and uploads / edits / de
   strength.dispatchEvent(new env.win.Event('input', { bubbles: true }));
   assert.equal(app.getViewState().background.surfaces[0].strength, 0.7);
   assert.equal(root.querySelector('[data-surface-value="strength"]').textContent, '70%');
+
+  // A quick colour swatch applies immediately and updates the colour picker.
+  root.querySelector('[data-action="surface-swatch"][data-color="#16a34a"]').click();
+  assert.equal(app.getViewState().background.surfaces[0].color, '#16a34a');
+  assert.equal(root.querySelector('input[data-surface-color]').value, '#16a34a');
 
   const hex = root.querySelector('input[data-surface-color-hex]');
   hex.value = '#336699';
@@ -438,26 +443,39 @@ test('Background tab shows preset chips, surface editor and uploads / edits / de
   name.value = 'Плеер';
   name.dispatchEvent(new env.win.Event('change', { bubbles: true }));
   assert.equal(app.getViewState().background.surfaces[0].name, 'Плеер');
-  assert.ok(root.querySelector('[data-surface-label]').textContent.includes('Плеер'));
-  const css = env.doc.getElementById('ymc-surfaces').textContent;
+  let css = env.doc.getElementById('ymc-surfaces').textContent;
   assert.ok(css.includes('section[class*="PlayerBarDesktopWithBackgroundProgressBar_root"]'));
   assert.ok(css.includes('background-size:contain!important;'));
   assert.ok(css.includes('border-radius:18px!important;'));
   assert.ok(css.includes('rgba(51,102,153,0.7)'));
 
-  // Toggle off and on from the list.
-  root.querySelector('[data-action="surface-toggle"]').click();
+  // Toggle the surface off and on from the editor.
+  const enabled = root.querySelector('input[data-surface-enabled]');
+  assert.ok(enabled.checked);
+  enabled.checked = false;
+  enabled.dispatchEvent(new env.win.Event('change', { bubbles: true }));
   assert.equal(app.getViewState().background.surfaces[0].enabled, false);
   assert.equal(env.doc.getElementById('ymc-surfaces'), null);
-  root.querySelector('[data-action="surface-toggle"]').click();
+  root.querySelector('input[data-surface-enabled]').checked = true;
+  root.querySelector('input[data-surface-enabled]').dispatchEvent(new env.win.Event('change', { bubbles: true }));
   assert.equal(app.getViewState().background.surfaces[0].enabled, true);
   assert.ok(env.doc.getElementById('ymc-surfaces'));
 
-  // Close the editor, then delete the surface from the list.
+  // Back to the overview: the saved surface card is shown with a thumbnail and opens the editor again.
   root.querySelector('[data-action="surface-editor-close"]').click();
   assert.equal(root.querySelector('[data-surface-editor]'), null);
-  root.querySelector('[data-action="surface-delete"]').click();
-  await waitFor(() => root.querySelectorAll('[data-surface-entry]').length === 0);
+  const entry = root.querySelector('[data-surface-entry]');
+  assert.ok(entry);
+  assert.ok(entry.querySelector('[data-surface-label]').textContent.includes('Плеер'));
+  assert.ok(entry.querySelector('.surface-thumb').getAttribute('src').startsWith('blob:'));
+  entry.click();
+  editor = root.querySelector('[data-surface-editor]');
+  assert.ok(editor);
+  // Delete the surface from the editor: overview is empty again.
+  editor.querySelector('[data-action="surface-delete"]').click();
+  await waitFor(() => root.querySelector('[data-surface-editor]') === null);
+  assert.equal(root.querySelectorAll('[data-surface-entry]').length, 0);
+  assert.ok(root.querySelector('[data-surfaces-section]'));
   assert.equal(app.getViewState().background.surfaces.length, 0);
   assert.equal(env.doc.getElementById('ymc-surfaces'), null);
   assert.equal(await loadAssetBlob(surfaceAssetKey(surfaceId)), null);
@@ -474,7 +492,7 @@ test('surface UI pick button starts the background picker', async () => {
   root.querySelector('[data-action="surface-pick"]').click();
   assert.equal(app.getViewState().picking, true);
   const hint = shadowOf(app).querySelector('[data-pick-hint]');
-  assert.ok(hint.textContent.includes('Кликни по фону или панели'));
+  assert.ok(hint.textContent.includes('Кликни по любой панели или фону'));
   app.cancelPicking();
   assert.equal(app.getViewState().picking, false);
   assert.equal(app.getViewState().activeTab, 'background');
@@ -491,8 +509,13 @@ test('moving an element: pick, arrows, nudge, preview, commit, persistence and r
   let root = shadowOf(app);
   root.querySelector('[data-action="tab"][data-tab="buttons"]').click();
   assert.equal(root.querySelector('[data-tab="buttons"]').textContent.includes('Элементы'), true);
+  assert.ok(root.querySelector('[data-action="pick-start"]'), 'hide mode is active by default');
+  assert.equal(root.querySelector('[data-action="move-pick"]'), null);
 
-  // Start picking from the tab button.
+  // Switch to "Двигать" and start picking from the tab button.
+  root.querySelector('[data-action="elements-mode"][data-mode="move"]').click();
+  assert.equal(app.getViewState().elementsMode, 'move');
+  root = shadowOf(app);
   root.querySelector('[data-action="move-pick"]').click();
   assert.equal(app.getViewState().picking, true);
   assert.equal(app.getViewState().panelOpen, false);
