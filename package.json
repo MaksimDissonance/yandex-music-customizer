@@ -1,0 +1,25 @@
+{
+  "name": "yandex-music-customizer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Внешний плагин-кастомайзер для десктопной Яндекс Музыки: темы, свой фон и скрытие кнопок",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prestart": "node scripts/build.mjs",
+    "start": "node src/host/cli.js",
+    "pretest": "node scripts/build.mjs",
+    "test": "node --test test/unit",
+    "test:integration": "node --test test/integration/host.test.js",
+    "install-shortcut": "node scripts/install-shortcut.mjs install",
+    "uninstall-shortcut": "node scripts/install-shortcut.mjs uninstall"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "fake-indexeddb": "^6.0.0",
+    "jsdom": "^26.0.0"
+  }
+}
