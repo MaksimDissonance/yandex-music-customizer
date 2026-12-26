@@ -230,8 +230,8 @@ function backgroundTab(s) {
     <div class="section">
       <h3 class="section-title">Где показывать</h3>
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Заменить цвет, который берётся из обложки', checked: bg.showInPlayer })}
-      ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон за панелями, списками и плеером', checked: bg.showInApp })}
-      <p class="hint" style="margin-top:8px">Картинки и настройки хранятся локально в профиле Яндекс Музыки и никуда не отправляются.</p>
+      ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон везде: все экраны, панели, плеер и полноэкранный режим', checked: bg.showInApp })}
+      <p class="hint" style="margin-top:8px">«Всё приложение» показывает фон на каждой странице и панели, включая полноэкранный плеер. Картинки и настройки хранятся локально в профиле Яндекс Музыки и никуда не отправляются.</p>
     </div>
     <div class="section">
       <h3 class="section-title">Как вписать</h3>

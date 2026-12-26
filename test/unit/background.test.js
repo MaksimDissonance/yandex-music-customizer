@@ -179,23 +179,55 @@ test('backgroundCss app-wide mode uses backdrop and translucent tokens', () => {
   assert.ok(css.includes('--ymc-bg-size:100% 100%'));
   assert.ok(css.includes('html.ymc-app-bg,html.ymc-app-bg body,html.ymc-app-bg .ym-dark-theme,html.ymc-app-bg .ym-light-theme{background-color:transparent!important;}'));
   assert.ok(css.includes('.ym-dark-theme, .ym-light-theme'), 'translucent tokens must override the body theme classes');
-  assert.ok(css.includes('html.ymc-app-bg [class*="CommonLayout_root"]{background-image:none!important;}'), 'Vibe home layout gradient must not cover the app-wide backdrop');
-  assert.ok(css.includes('--ym-background-color-primary-enabled-basic:rgba(10,15,31,0.55)!important'));
-  assert.ok(css.includes('--ym-background-color-primary-enabled-content:rgba(19,28,51,0.72)!important'));
-  assert.ok(!css.includes('FullscreenPlayerDesktop_root'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-basic:rgba(10,15,31,0.16)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-content:rgba(19,28,51,0.4)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-player:rgba(19,28,51,0.6)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-header:rgba(19,28,51,0.28)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-popover:rgba(19,28,51,0.82)!important'));
+  assert.ok(css.includes('--ym-background-color-primary-enabled-menu:rgba(19,28,51,0.82)!important'));
+  assert.ok(css.includes('*{--player-average-color-background:rgba(19,28,51,0.55)!important;}'), 'player bar becomes translucent instead of the opaque cover color even in a dark palette');
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"]'), 'app-wide mode also covers the fullscreen player');
 
   const lightSystem = backgroundCss({
     background: bg({ showInApp: true, showInPlayer: false }),
     imageUrl: 'blob:a',
     prefersLight: true,
   });
-  assert.ok(lightSystem.includes('--ym-background-color-primary-enabled-basic:rgba(245,245,245,0.55)!important'));
+  assert.ok(lightSystem.includes('--ym-background-color-primary-enabled-basic:rgba(245,245,245,0.16)!important'));
+  assert.ok(lightSystem.includes('*{--player-average-color-background:rgba(255,255,255,0.55)!important;}'));
 
   const lightTheme = backgroundCss({
     background: bg({ showInApp: true, showInPlayer: false }),
     imageUrl: 'blob:a',
     themeColors: { accent: '#5b4bdb', background: '#f4f4f8', panel: '#ffffff', text: '#17171f' },
   });
-  assert.ok(lightTheme.includes('*{--player-average-color-background:rgba(255,255,255,0.78)!important;}'), 'light app-wide mode keeps the player bar light and translucent');
-  assert.ok(!css.includes('--player-average-color-background'), 'dark app-wide mode keeps the cover-derived player color');
+  assert.ok(lightTheme.includes('--ym-background-color-primary-enabled-content:rgba(255,255,255,0.4)!important'));
+  assert.ok(lightTheme.includes('*{--player-average-color-background:rgba(255,255,255,0.55)!important;}'));
+});
+
+test('backgroundCss app-wide mode clears every layout layer that would hide the backdrop', () => {
+  const css = backgroundCss({
+    background: bg({ showInApp: true, showInPlayer: false }),
+    imageUrl: 'blob:a',
+  });
+  assert.ok(
+    css.includes('html.ymc-app-bg [class*="CommonLayout_root"]{background-color:transparent!important;background-image:none!important;}'),
+    'root layout must not dim the backdrop',
+  );
+  assert.ok(
+    css.includes('html.ymc-app-bg [class*="Header_backdrop"],html.ymc-app-bg [class*="averageColorBackground"]{background-image:none!important;}'),
+    'cover-derived page gradients and sticky header fades must be removed',
+  );
+  assert.ok(
+    css.includes('html.ymc-app-bg [class*="VibeWidgetAnimation_root"]{display:none!important;}'),
+    'the Vibe animation canvas must not cover the backdrop',
+  );
+  assert.ok(
+    css.includes('html.ymc-app-bg [class*="TrackModal_root"]{backdrop-filter:blur(24px) saturate(1.15);'),
+    'the translucent track side sheet blurs the content behind it',
+  );
+  assert.ok(
+    css.includes('[class*="FullscreenPlayerDesktop_root"]{background-color:transparent!important;'),
+    'fullscreen player shows the background image even when only app-wide mode is on',
+  );
 });

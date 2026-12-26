@@ -1,4 +1,4 @@
-import { THEME_TOKEN_SCOPE, isLightColor, rgba } from './theme.js';
+import { THEME_TOKEN_SCOPE, rgba } from './theme.js';
 
 export const ALLOWED_BACKGROUND_TYPES = new Set([
   'image/png',
@@ -221,7 +221,9 @@ function safeRgba(hex, alpha, fallbackHex) {
 /**
  * Builds the CSS that puts the chosen image on the fullscreen player root and/or
  * on the app-wide backdrop layer. App-wide mode also makes the base theme tokens
- * translucent so the backdrop shows through the app's own containers.
+ * translucent and strips the app's own full-window layers (root layout, main content,
+ * header fades, cover-derived page gradients, Vibe canvas, player bar colour) so the
+ * backdrop is visible on every screen, panel and in the fullscreen player.
  */
 export function backgroundCss({ background, imageUrl, blurredUrl = null, themeColors = null, prefersLight = false }) {
   if (!background || !background.meta || !imageUrl) return null;
@@ -241,33 +243,45 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
   let css = `:root{--ymc-bg-image:url("${cssUrl(imageUrl)}");${blurPart}--ymc-bg-dim:${dimColor};--ymc-bg-size:${fit};--ymc-bg-effective:${effective};}ymc-backdrop{display:none;}`;
 
   if (background.showInApp) {
+    // The backdrop sits behind the whole app, so every full-window layer the app draws on top
+    // of it must become transparent or very light, otherwise it hides the image.
+    const basic = safeRgba(baseBg, 0.16, fallbackBg);
+    const content = safeRgba(basePanel, 0.4, fallbackPanel);
+    const player = safeRgba(basePanel, 0.6, fallbackPanel);
+    const header = safeRgba(basePanel, 0.28, fallbackPanel);
+    const popover = safeRgba(basePanel, 0.82, fallbackPanel);
+    const playerAverage = safeRgba(basePanel, 0.55, fallbackPanel);
     css += 'ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;'
       + 'background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective);'
       + 'background-size:var(--ymc-bg-size);background-position:center;background-repeat:no-repeat;}'
       + 'html.ymc-app-bg,html.ymc-app-bg body,html.ymc-app-bg .ym-dark-theme,html.ymc-app-bg .ym-light-theme{background-color:transparent!important;}'
-      // The new Vibe home layout draws an opaque generated gradient over the whole window
-      // (CommonLayout_root). It is a solid-color fade for that page only, so remove it while
-      // the app-wide backdrop is active; otherwise the image is hidden on the home page.
-      + 'html.ymc-app-bg [class*="CommonLayout_root"]{background-image:none!important;}'
+      // Layers that cover the backdrop on different screens of the app:
+      // - CommonLayout_root dims the whole window;
+      // - *Header_backdrop add a dark fade under sticky/inner page headers;
+      // - *averageColorBackground paint a cover-derived color wash over artist, album and playlist pages;
+      // - VibeWidgetAnimation_root draws the Vibe page's animated canvas gradient;
+      // - the fullscreen player gets its own background-image rule below when app-wide mode is on.
+      + 'html.ymc-app-bg [class*="CommonLayout_root"]{background-color:transparent!important;background-image:none!important;}'
+      + 'html.ymc-app-bg [class*="Header_backdrop"],html.ymc-app-bg [class*="averageColorBackground"]{background-image:none!important;}'
+      + 'html.ymc-app-bg [class*="VibeWidgetAnimation_root"]{display:none!important;}'
+      // The track side sheet is translucent like the other surfaces; blur what is behind it so
+      // the list text underneath does not bleed through the sheet's own text.
+      + 'html.ymc-app-bg [class*="TrackModal_root"]{backdrop-filter:blur(24px) saturate(1.15);-webkit-backdrop-filter:blur(24px) saturate(1.15);}'
       + `${THEME_TOKEN_SCOPE}{`
-      + `--ym-background-color-primary-enabled-basic:${safeRgba(baseBg, 0.55, fallbackBg)}!important;`
-      + `--ym-background-color-primary-enabled-content:${safeRgba(basePanel, 0.72, fallbackPanel)}!important;`
-      + `--ym-background-color-primary-enabled-player:${safeRgba(basePanel, 0.78, fallbackPanel)}!important;`
-      + `--ym-background-color-primary-enabled-header:${safeRgba(basePanel, 0.45, fallbackPanel)}!important;`
-      + `--ym-background-color-primary-enabled-vibe:linear-gradient(180deg,${safeRgba(baseBg, 0.4, fallbackBg)},${safeRgba(basePanel, 0.6, fallbackPanel)})!important;`
-      + '}';
-    let panelIsLight = false;
-    try {
-      panelIsLight = isLightColor(basePanel);
-    } catch {
-      panelIsLight = false;
-    }
-    if (panelIsLight) {
-      css += `*{--player-average-color-background:${safeRgba(basePanel, 0.78, fallbackPanel)}!important;}`;
-    }
+      + `--ym-background-color-primary-enabled-basic:${basic}!important;`
+      + `--ym-background-color-primary-enabled-content:${content}!important;`
+      + `--ym-background-color-primary-enabled-player:${player}!important;`
+      + `--ym-background-color-primary-enabled-header:${header}!important;`
+      + `--ym-background-color-primary-enabled-popover:${popover}!important;`
+      + `--ym-background-color-primary-enabled-menu:${popover}!important;`
+      + `--ym-background-color-primary-enabled-vibe:linear-gradient(180deg,${safeRgba(baseBg, 0.16, fallbackBg)},${safeRgba(basePanel, 0.36, fallbackPanel)})!important;`
+      + '}'
+      // The player bar uses an inline --player-average-color-background (opaque cover color).
+      // In app-wide mode override it for every palette so the image shines through the bar.
+      + `*{--player-average-color-background:${playerAverage}!important;}`;
   }
 
-  if (background.showInPlayer) {
+  if (background.showInPlayer || background.showInApp) {
     css += '[class*="FullscreenPlayerDesktop_root"]{background-color:transparent!important;'
       + 'background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective)!important;'
       + 'background-size:var(--ymc-bg-size)!important;background-position:center!important;background-repeat:no-repeat!important;}';
