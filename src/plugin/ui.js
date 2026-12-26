@@ -1,5 +1,5 @@
 import { SHADOW_CSS } from './ui-styles.js';
-import { PRESETS, contrastText, rgba } from './theme.js';
+import { PRESETS } from './theme.js';
 
 const TAB_DEFS = [
   { id: 'theme', label: 'Тема', icon: 'palette' },
@@ -15,7 +15,6 @@ const COLOR_FIELDS = [
 ];
 
 const ICON_PATHS = {
-  sparkles: '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/>',
   palette: '<circle cx="12" cy="12" r="9"/><circle cx="8.2" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.8" cy="10" r="1.1" fill="currentColor" stroke="none"/><path d="M12 21a2 2 0 0 0 2-1.9c0-1.3-.9-1.8-.9-2.8 0-.9.8-1.4 1.9-1.4h1a4 4 0 0 0 4-4"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/>',
   crosshair: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
@@ -26,6 +25,7 @@ const ICON_PATHS = {
   trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   reset: '<path d="M4 4v5h5M4.6 9a8 8 0 1 1 .4 7.5"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.2v.1"/>',
 };
 
 export function esc(value) {
@@ -42,16 +42,30 @@ function icon(name, size = 16, stroke = 1.8) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] ?? ''}</svg>`;
 }
 
-function swatches(colors) {
-  return `<span class="swatches" aria-hidden="true">${['background', 'panel', 'accent', 'text']
-    .map((key) => `<span style="background:${esc(colors[key])}"></span>`)
-    .join('')}</span>`;
+// Mini theme preview in the spirit of the "Соберёмся" theme frames: a tiny Dissonance
+// page (mark, two text lines, accent pill) painted with the palette of each preset.
+function presetPreview(colors) {
+  const bg = esc(colors.background);
+  const panel = esc(colors.panel);
+  const accent = esc(colors.accent);
+  const text = esc(colors.text);
+  return `<span class="preset-preview" aria-hidden="true" style="background:${bg}">
+    <span class="preset-mini" style="background:${panel}">
+      <span class="preset-mini-head">
+        <span class="preset-mini-title" style="color:${text}">D</span>
+        <span class="preset-mini-dot" style="background:${accent}"></span>
+      </span>
+      <span class="preset-mini-bar" style="background:${text}"></span>
+      <span class="preset-mini-bar short" style="background:${text}"></span>
+      <span class="preset-mini-pill" style="background:${accent}"></span>
+    </span>
+  </span>`;
 }
 
 function noticeHtml(message) {
   if (!message || !message.text) return '';
   const type = message.type === 'error' ? 'error' : message.type === 'success' ? 'success' : '';
-  return `<div class="notice ${type}" data-notice role="status">${esc(message.text)}</div>`;
+  return `<div class="notice ${type}" data-notice role="status">${icon(type === 'error' ? 'alert' : 'check', 16, 2.2)}<span>${esc(message.text)}</span></div>`;
 }
 
 function themeTab(s) {
@@ -61,7 +75,7 @@ function themeTab(s) {
   const cards = PRESETS.map((preset) => {
     const active = mode === 'preset' && s.theme.presetId === preset.id;
     return `<button type="button" class="preset${active ? ' is-active' : ''}" data-action="preset" data-preset="${esc(preset.id)}" aria-pressed="${active}">
-      ${swatches(preset.colors)}
+      ${presetPreview(preset.colors)}
       <span class="preset-name">${esc(preset.name)}</span>
       <span class="preset-check"${active ? '' : ' hidden'}>${icon('check', 12, 2.4)}</span>
     </button>`;
@@ -79,7 +93,7 @@ function themeTab(s) {
       <h3 class="section-title">Готовые темы</h3>
       <div class="presets">
         <button type="button" class="preset${originalActive ? ' is-active' : ''}" data-action="theme-original" aria-pressed="${originalActive}">
-          <span class="swatches" aria-hidden="true"><span style="background:#ffdd2d"></span><span style="background:#2a2a2e"></span><span style="background:#8a8a94"></span><span style="background:#f5f5f7"></span></span>
+          ${presetPreview({ background: '#000000', panel: '#141414', accent: '#ffdd2d', text: '#ffffff' })}
           <span class="preset-name">Как в приложении</span>
           <span class="preset-check"${originalActive ? '' : ' hidden'}>${icon('check', 12, 2.4)}</span>
         </button>
@@ -121,7 +135,7 @@ function backgroundTab(s) {
     <div class="section">
       <h3 class="section-title">Картинка</h3>
       <div class="dropzone${hasImage ? ' has-image' : ''}" data-dropzone data-action="bg-pick" role="button" tabindex="0" aria-label="Выбрать картинку фона">${dropzone}</div>
-      ${hasImage ? `<div class="btn-row"><button type="button" class="btn btn-sm" data-action="bg-replace">Заменить</button><button type="button" class="btn btn-sm" data-action="bg-remove">Убрать картинку</button></div>` : ''}
+      ${hasImage ? `<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="bg-remove">Убрать картинку</button></div>` : ''}
       <input class="file-input" data-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
     </div>
     <div class="section">
@@ -199,16 +213,6 @@ export function createUi(app) {
     cleanups.push(() => target.removeEventListener(type, handler, options));
   };
 
-  const ACCENT_DEFAULT = '#ffdd2d';
-
-  function syncAccent(state = app.getViewState()) {
-    const accent = state.colors?.accent ?? ACCENT_DEFAULT;
-    const ink = contrastText(accent);
-    host.style.setProperty('--u-accent', accent);
-    host.style.setProperty('--u-accent-ink', ink);
-    host.style.setProperty('--u-accent-soft', rgba(accent, 0.16));
-  }
-
   function syncThemeSelection(state = app.getViewState()) {
     const mode = state.theme?.mode;
     for (const button of shadow.querySelectorAll('.preset')) {
@@ -235,33 +239,32 @@ export function createUi(app) {
     }).join('');
 
     const trigger = !open && !state.picking && state.showTrigger
-      ? `<button type="button" class="trigger" data-trigger data-action="toggle" aria-label="Открыть Customizer (Ctrl+Shift+Y)" title="Customizer · Ctrl+Shift+Y">${icon('sparkles', 19)}</button>`
+      ? `<button type="button" class="trigger" data-trigger data-action="toggle" aria-label="Открыть Dissonance (Ctrl+Shift+Y)" title="Dissonance · Ctrl+Shift+Y"><span class="trigger-letter">D</span><span class="trigger-dot" aria-hidden="true"></span></button>`
       : '';
 
     const root = shadow.querySelector('[data-root]');
     root.innerHTML = `
       ${trigger}
-      <aside class="drawer${open ? ' is-open' : ''}" data-panel role="dialog" aria-modal="false" aria-label="Customizer" aria-hidden="${!open}">
+      <aside class="drawer${open ? ' is-open' : ''}" data-panel role="dialog" aria-modal="false" aria-label="Dissonance — настройки Яндекс Музыки" aria-hidden="${!open}">
         <header class="head">
           <div class="brand">
-            <span class="brand-mark">${icon('sparkles', 19)}</span>
-            <div>
-              <div class="brand-title">Customizer</div>
-              <div class="brand-sub">Яндекс Музыка · локальные настройки</div>
+            <span class="brand-mark" aria-hidden="true">D</span>
+            <div class="brand-text">
+              <div class="brand-title"><span>Dissonance</span><span class="brand-dot">.</span></div>
+              <div class="brand-sub">кастомайзер Яндекс Музыки</div>
             </div>
           </div>
           <button type="button" class="icon-btn" data-action="close" aria-label="Закрыть панель" title="Закрыть (Esc)">${icon('x', 18)}</button>
         </header>
-        <nav class="tabs" role="tablist" aria-label="Разделы Customizer">${tabs}</nav>
+        <nav class="tabs" role="tablist" aria-label="Разделы Dissonance">${tabs}</nav>
         <div class="content" data-content>${noticeHtml(state.message)}${content}</div>
         <footer class="foot">
-          <button type="button" class="link-btn" data-action="reset-all">Сбросить всё</button>
+          <button type="button" class="link-btn danger" data-action="reset-all">${icon('reset', 14)}<span>Сбросить всё</span></button>
           <span class="foot-version">v${esc(state.version)}</span>
         </footer>
       </aside>
       ${state.picking ? `<div class="pick-hint" data-pick-hint>${icon('crosshair', 16)}<span>Кликни по кнопке, чтобы скрыть её</span><span class="kbd">Esc</span></div>` : ''}
       <div class="pick-box" data-pick-box></div>`;
-    syncAccent(state);
   }
 
   function setPickerHighlight(rect) {
@@ -315,7 +318,6 @@ export function createUi(app) {
         const state = app.getViewState();
         const hex = target.closest('.color-row')?.querySelector('[data-hex]');
         if (hex) hex.value = state.colors?.[key] ?? target.value;
-        syncAccent(state);
         syncThemeSelection(state);
       }
       return;
@@ -339,7 +341,6 @@ export function createUi(app) {
         target.value = state.colors?.[key] ?? target.value;
         const picker = target.closest('.color-row')?.querySelector('[data-color]');
         if (picker) picker.value = target.value;
-        syncAccent(state);
         syncThemeSelection(state);
       } else {
         const state = app.getViewState();

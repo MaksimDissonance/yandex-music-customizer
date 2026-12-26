@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "fonts": "node scripts/build-fonts.mjs",
     "build": "node scripts/build.mjs",
     "prestart": "node scripts/build.mjs",
     "start": "node src/host/cli.js",

@@ -22,6 +22,23 @@ test('init mounts the shadow UI with trigger and closed panel', async () => {
   assert.equal(env.doc.getElementById('ymc-theme'), null);
 });
 
+test('trigger and panel header use the Dissonance D mark instead of a sparkle icon', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  const root = shadow(app);
+
+  const trigger = root.querySelector('[data-trigger]');
+  assert.ok(trigger);
+  assert.equal(trigger.querySelector('.trigger-letter').textContent.trim(), 'D');
+  assert.equal(trigger.querySelector('svg'), null, 'the trigger is a letter mark, not the old sparkle icon');
+
+  assert.equal(root.querySelector('.brand-mark').textContent.trim(), 'D');
+  assert.equal(root.querySelector('.brand-mark svg'), null);
+  assert.match(root.querySelector('.brand-title').textContent, /Dissonance/);
+  assert.ok(root.querySelector('.brand-dot'), 'brand keeps the accent dot like Соберёмся.');
+});
+
 test('Ctrl+Shift+Y toggles the panel, Escape and close button close it', async () => {
   const env = createTestEnv();
   const app = new Customizer(env.deps);
