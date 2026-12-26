@@ -147,6 +147,120 @@ test('pointer and keyboard events inside the panel do not reach app-level docume
   assert.deepEqual(seen, [], 'no panel event may bubble out to document or window');
 });
 
+test('view tab changes the customizer theme, design, shape, density and accent independently and persists', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  const root = shadow(app);
+  const host = env.doc.querySelector('ymc-customizer');
+
+  root.querySelector('[data-action="tab"][data-tab="view"]').click();
+  assert.equal(app.getViewState().activeTab, 'view');
+  assert.equal(root.querySelectorAll('[data-action="ui-theme"]').length, 7);
+  assert.ok(root.querySelector('[data-action="ui-theme"][data-ui-theme="auto"]'));
+
+  root.querySelector('[data-action="ui-theme"][data-ui-theme="tinder-red"]').click();
+  assert.equal(app.getViewState().ui.theme, 'tinder-red');
+  assert.equal(host.style.getPropertyValue('--u-accent'), '#e0243a');
+  assert.equal(host.style.getPropertyValue('--u-bg'), '#fafafa');
+  assert.equal(app.getViewState().theme.mode, 'original', 'panel appearance must not change the Yandex Music theme');
+
+  root.querySelector('[data-action="ui-design"][data-ui-design="glass"]').click();
+  assert.equal(app.getViewState().ui.design, 'glass');
+  assert.match(host.style.getPropertyValue('--u-backdrop'), /blur/);
+  assert.ok(host.style.getPropertyValue('--u-surface').startsWith('rgba('));
+
+  root.querySelector('[data-action="ui-design"][data-ui-design="minimal"]').click();
+  assert.equal(app.getViewState().ui.design, 'minimal');
+  assert.equal(host.style.getPropertyValue('--u-shadow-card'), 'none');
+  assert.equal(host.style.getPropertyValue('--u-glow-opacity'), '0');
+
+  root.querySelector('[data-action="ui-shape"][data-ui-shape="sharp"]').click();
+  assert.equal(app.getViewState().ui.shape, 'sharp');
+  assert.equal(host.style.getPropertyValue('--u-radius-card'), '14px');
+
+  root.querySelector('[data-action="ui-density"][data-ui-density="compact"]').click();
+  assert.equal(app.getViewState().ui.density, 'compact');
+  assert.equal(host.style.getPropertyValue('--u-px'), '14px');
+
+  const accent = root.querySelector('input[data-ui-accent]');
+  accent.value = '#00ff88';
+  accent.dispatchEvent(new env.win.Event('input', { bubbles: true }));
+  assert.equal(app.getViewState().ui.accent, '#00ff88');
+  assert.equal(host.style.getPropertyValue('--u-accent'), '#00ff88');
+  assert.equal(root.querySelector('input[data-ui-accent-hex]').value, '#00ff88');
+
+  const hex = root.querySelector('input[data-ui-accent-hex]');
+  hex.value = '#zzzzzz';
+  hex.dispatchEvent(new env.win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().ui.accent, '#00ff88');
+  assert.equal(root.querySelector('input[data-ui-accent-hex]').value, '#00ff88');
+
+  // Persistence and independence from the Yandex Music theme on a fresh instance.
+  const app2 = new Customizer(env.deps);
+  await app2.init();
+  assert.deepEqual(app2.getViewState().ui, {
+    showTrigger: true,
+    theme: 'tinder-red',
+    design: 'minimal',
+    shape: 'sharp',
+    density: 'compact',
+    accent: '#00ff88',
+  });
+  assert.equal(app2.getViewState().theme.mode, 'original');
+  const host2 = env.doc.querySelector('ymc-customizer');
+  assert.equal(host2.style.getPropertyValue('--u-accent'), '#00ff88');
+  assert.equal(host2.style.getPropertyValue('--u-radius-card'), '14px');
+  assert.equal(host2.style.getPropertyValue('--u-px'), '14px');
+
+  // Reset only the accent -> returns to the palette accent.
+  app2.openPanel('view');
+  shadow(app2).querySelector('[data-action="ui-accent-reset"]').click();
+  assert.equal(app2.getViewState().ui.accent, null);
+  assert.equal(host2.style.getPropertyValue('--u-accent'), '#e0243a');
+  assert.equal(shadow(app2).querySelector('[data-action="ui-accent-reset"]'), null);
+
+  // Reset all -> clean-blue/cards/soft/comfort and no accent override.
+  await app2.resetAll();
+  assert.deepEqual(app2.getViewState().ui, {
+    showTrigger: true,
+    theme: 'clean-blue',
+    design: 'cards',
+    shape: 'soft',
+    density: 'comfort',
+    accent: null,
+  });
+  assert.equal(host2.style.getPropertyValue('--u-accent'), '#2563eb');
+  assert.equal(host2.style.getPropertyValue('--u-radius-card'), '24px');
+  assert.equal(host2.style.getPropertyValue('--u-px'), '18px');
+  assert.equal(host2.style.getPropertyValue('--u-bg'), '#f7f8fa');
+  assert.equal(host2.style.getPropertyValue('--u-backdrop'), 'none');
+});
+
+test('auto panel theme follows the selected Yandex Music theme and updates live', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  const host = env.doc.querySelector('ymc-customizer');
+  assert.equal(app.setUiOption('theme', 'auto'), true);
+  app.selectPreset('wine');
+  assert.equal(host.style.getPropertyValue('--u-bg'), '#170a0d');
+  assert.equal(host.style.getPropertyValue('--u-surface'), '#271116');
+  assert.equal(host.style.getPropertyValue('--u-accent'), '#ff6b7a');
+  assert.equal(host.style.getPropertyValue('--u-ink'), '#fbeaec');
+
+  app.setCustomColor('accent', '#00ff88');
+  assert.equal(host.style.getPropertyValue('--u-accent'), '#00ff88', 'live app accent change is mirrored without re-render');
+  assert.equal(host.style.getPropertyValue('--u-bg'), '#170a0d');
+
+  app.selectOriginalTheme();
+  assert.equal(host.style.getPropertyValue('--u-bg'), '#0b0b0d');
+  assert.equal(host.style.getPropertyValue('--u-accent'), '#ffdd2d');
+  assert.equal(host.style.getPropertyValue('--u-ink'), '#f4f4f5');
+  assert.equal(app.setUiOption('theme', 'neon'), false);
+});
+
 test('theme persists in storage and is restored on the next init', async () => {
   const env = createTestEnv();
   const app = new Customizer(env.deps);

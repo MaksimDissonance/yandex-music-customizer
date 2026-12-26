@@ -1,4 +1,5 @@
 import { PRESETS, DEFAULT_CUSTOM_COLORS, findPreset, normalizeHex } from './theme.js';
+import { UI_THEME_IDS, UI_DESIGN_IDS, UI_SHAPE_IDS, UI_DENSITY_IDS } from './ui-theme.js';
 
 export const SETTINGS_KEY = 'ymc.settings.v1';
 export const SETTINGS_VERSION = 1;
@@ -32,7 +33,14 @@ export function createDefaultSettings() {
       meta: null,
     },
     hide: { entries: [] },
-    ui: { showTrigger: true },
+    ui: {
+      showTrigger: true,
+      theme: 'clean-blue',
+      design: 'cards',
+      shape: 'soft',
+      density: 'comfort',
+      accent: null,
+    },
   };
 }
 
@@ -137,9 +145,15 @@ export function normalizeSettings(raw) {
   const rawHide = isObject(raw.hide) ? raw.hide : {};
   defaults.hide.entries = normalizeEntries(rawHide.entries);
 
-  // UI
+  // UI appearance (customizer panel itself, independent from the Yandex Music theme)
   const rawUi = isObject(raw.ui) ? raw.ui : {};
-  defaults.ui.showTrigger = normalizeBool(rawUi.showTrigger, defaults.ui.showTrigger);
+  const ui = defaults.ui;
+  ui.showTrigger = normalizeBool(rawUi.showTrigger, ui.showTrigger);
+  if (UI_THEME_IDS.includes(rawUi.theme)) ui.theme = rawUi.theme;
+  if (UI_DESIGN_IDS.includes(rawUi.design)) ui.design = rawUi.design;
+  if (UI_SHAPE_IDS.includes(rawUi.shape)) ui.shape = rawUi.shape;
+  if (UI_DENSITY_IDS.includes(rawUi.density)) ui.density = rawUi.density;
+  ui.accent = normalizeHex(rawUi.accent);
 
   defaults.theme = theme;
   defaults.background = bg;

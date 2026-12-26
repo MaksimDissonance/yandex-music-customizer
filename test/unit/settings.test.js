@@ -28,7 +28,38 @@ test('defaults match the agreed shape', () => {
     meta: null,
   });
   assert.deepEqual(d.hide, { entries: [] });
-  assert.deepEqual(d.ui, { showTrigger: true });
+  assert.deepEqual(d.ui, {
+    showTrigger: true,
+    theme: 'clean-blue',
+    design: 'cards',
+    shape: 'soft',
+    density: 'comfort',
+    accent: null,
+  });
+});
+
+test('normalizeSettings validates the customizer appearance fields', () => {
+  const good = normalizeSettings({
+    ui: { showTrigger: true, theme: 'tinder-red', design: 'glass', shape: 'sharp', density: 'compact', accent: '#ABC' },
+  });
+  assert.deepEqual(good.ui, {
+    showTrigger: true,
+    theme: 'tinder-red',
+    design: 'glass',
+    shape: 'sharp',
+    density: 'compact',
+    accent: '#aabbcc',
+  });
+
+  const bad = normalizeSettings({ ui: { theme: 'neon', design: 'x', shape: 'y', density: 'z', accent: 'oops' } });
+  assert.deepEqual(bad.ui, {
+    showTrigger: true,
+    theme: 'clean-blue',
+    design: 'cards',
+    shape: 'soft',
+    density: 'comfort',
+    accent: null,
+  });
 });
 
 test('normalizeSettings repairs invalid input and clamps numbers', () => {

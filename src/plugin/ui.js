@@ -1,11 +1,15 @@
 import { SHADOW_CSS } from './ui-styles.js';
 import { PRESETS } from './theme.js';
+import { UI_THEMES, UI_DESIGNS, UI_SHAPES, UI_DENSITIES } from './ui-theme.js';
 
 const TAB_DEFS = [
   { id: 'theme', label: 'Тема', icon: 'palette' },
   { id: 'background', label: 'Фон', icon: 'image' },
   { id: 'buttons', label: 'Кнопки', icon: 'crosshair' },
+  { id: 'view', label: 'Вид', icon: 'layout' },
 ];
+
+const AUTO_UI_PREVIEW = { background: '#0b0b0d', panel: '#151518', accent: '#ffdd2d', text: '#f4f4f5' };
 
 const COLOR_FIELDS = [
   { key: 'accent', label: 'Акцент' },
@@ -26,6 +30,7 @@ const ICON_PATHS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   reset: '<path d="M4 4v5h5M4.6 9a8 8 0 1 1 .4 7.5"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.2v.1"/>',
+  layout: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M3 10h18M9 10v10"/>',
 };
 
 export function esc(value) {
@@ -196,6 +201,63 @@ function buttonsTab(s) {
     </div>`;
 }
 
+function viewTab(s) {
+  const ui = s.ui ?? {};
+  const activeTheme = ui.theme ?? 'clean-blue';
+  const activeDesign = ui.design ?? 'cards';
+  const activeShape = ui.shape ?? 'soft';
+  const activeDensity = ui.density ?? 'comfort';
+  const accentValue = s.uiAccent ?? ui.accent ?? '#2563eb';
+
+  const themeCards = UI_THEMES.map((theme) => {
+    const preview = theme.id === 'auto' ? (s.uiAutoPreview ?? AUTO_UI_PREVIEW) : theme.preview;
+    const active = activeTheme === theme.id;
+    return `<button type="button" class="preset${active ? ' is-active' : ''}" data-action="ui-theme" data-ui-theme="${esc(theme.id)}" aria-pressed="${active}">
+      ${presetPreview(preview)}
+      <span class="preset-name">${esc(theme.name)}</span>
+      <span class="preset-check"${active ? '' : ' hidden'}>${icon('check', 12, 2.4)}</span>
+    </button>`;
+  }).join('');
+
+  const designButtons = UI_DESIGNS.map((design) => `<button type="button" class="seg${activeDesign === design.id ? ' is-active' : ''}" data-action="ui-design" data-ui-design="${esc(design.id)}" aria-pressed="${activeDesign === design.id}">${esc(design.name)}</button>`).join('');
+  const shapeButtons = UI_SHAPES.map((shape) => `<button type="button" class="seg${activeShape === shape.id ? ' is-active' : ''}" data-action="ui-shape" data-ui-shape="${esc(shape.id)}" aria-pressed="${activeShape === shape.id}">${esc(shape.name)}</button>`).join('');
+  const densityButtons = UI_DENSITIES.map((density) => `<button type="button" class="seg${activeDensity === density.id ? ' is-active' : ''}" data-action="ui-density" data-ui-density="${esc(density.id)}" aria-pressed="${activeDensity === density.id}">${esc(density.name)}</button>`).join('');
+  const designHint = (UI_DESIGNS.find((design) => design.id === activeDesign) ?? UI_DESIGNS[0]).hint;
+
+  return `
+    <div class="section">
+      <h3 class="section-title">Тема кастомайзера</h3>
+      <div class="presets">${themeCards}</div>
+      <p class="hint" style="margin-top:10px">Меняет только панель Dissonance и вкладку D. Оформление самой Яндекс Музыки настраивается во вкладке «Тема».</p>
+    </div>
+    <div class="section">
+      <h3 class="section-title">Дизайн панели</h3>
+      <div class="segmented" role="group" aria-label="Дизайн панели">${designButtons}</div>
+      <p class="hint" style="margin-top:9px">${esc(designHint)}</p>
+    </div>
+    <div class="section">
+      <h3 class="section-title">Форма</h3>
+      <div class="segmented" role="group" aria-label="Форма панели">${shapeButtons}</div>
+      <p class="hint" style="margin-top:9px">Скругление панели, карточек и полей.</p>
+    </div>
+    <div class="section">
+      <h3 class="section-title">Плотность</h3>
+      <div class="segmented two" role="group" aria-label="Плотность панели">${densityButtons}</div>
+    </div>
+    <div class="section">
+      <div class="section-head">
+        <h3 class="section-title">Акцент панели</h3>
+        ${ui.accent ? '<button type="button" class="link-btn" data-action="ui-accent-reset">Сбросить</button>' : ''}
+      </div>
+      <div class="color-row">
+        <span class="color-name">Свой акцент</span>
+        <span class="color-picker"><input type="color" data-ui-accent value="${esc(accentValue)}" aria-label="Акцент панели: выбрать цвет"></span>
+        <input class="hex-input" type="text" data-ui-accent-hex value="${esc(accentValue)}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Акцент панели: hex">
+      </div>
+      <p class="hint" style="margin-top:9px">Перекрашивает кнопки, переключатели, активные карточки и точку у буквы D.</p>
+    </div>`;
+}
+
 export function createUi(app) {
   const { doc, win } = app;
   const oldHost = doc.querySelector('ymc-customizer');
@@ -213,9 +275,16 @@ export function createUi(app) {
     cleanups.push(() => target.removeEventListener(type, handler, options));
   };
 
+  function syncAppearance(state = app.getViewState()) {
+    for (const [name, value] of Object.entries(state.uiVars ?? {})) {
+      host.style.setProperty(name, value);
+    }
+  }
+
   function syncThemeSelection(state = app.getViewState()) {
     const mode = state.theme?.mode;
-    for (const button of shadow.querySelectorAll('.preset')) {
+    // Only the Yandex Music theme cards; the "Вид" tab also uses .preset but has its own actions.
+    for (const button of shadow.querySelectorAll('[data-action="preset"], [data-action="theme-original"]')) {
       const isOriginal = button.dataset.action === 'theme-original';
       const active = isOriginal ? mode === 'original' : mode === 'preset' && button.dataset.preset === state.theme?.presetId;
       button.classList.toggle('is-active', active);
@@ -227,9 +296,11 @@ export function createUi(app) {
 
   function render() {
     const state = app.getViewState();
+    syncAppearance(state);
     let content;
     if (state.activeTab === 'background') content = backgroundTab(state);
     else if (state.activeTab === 'buttons') content = buttonsTab(state);
+    else if (state.activeTab === 'view') content = viewTab(state);
     else content = themeTab(state);
 
     const open = Boolean(state.panelOpen);
@@ -304,6 +375,11 @@ export function createUi(app) {
       case 'entry-toggle': app.toggleEntry(target.dataset.entryId); break;
       case 'entry-delete': app.removeEntry(target.dataset.entryId); break;
       case 'clear-entries': app.clearEntries(); break;
+      case 'ui-theme': app.setUiOption('theme', target.dataset.uiTheme); break;
+      case 'ui-design': app.setUiOption('design', target.dataset.uiDesign); break;
+      case 'ui-shape': app.setUiOption('shape', target.dataset.uiShape); break;
+      case 'ui-density': app.setUiOption('density', target.dataset.uiDensity); break;
+      case 'ui-accent-reset': app.setUiAccent(null); break;
       case 'reset-all': app.resetAll(); break;
       default: break;
     }
@@ -319,6 +395,14 @@ export function createUi(app) {
         const hex = target.closest('.color-row')?.querySelector('[data-hex]');
         if (hex) hex.value = state.colors?.[key] ?? target.value;
         syncThemeSelection(state);
+      }
+      return;
+    }
+    if (target.matches?.('input[data-ui-accent]')) {
+      if (app.setUiAccent(target.value, { rerender: false })) {
+        const state = app.getViewState();
+        const hex = target.closest('.color-row')?.querySelector('[data-ui-accent-hex]');
+        if (hex) hex.value = state.ui.accent ?? state.uiAccent ?? target.value;
       }
       return;
     }
@@ -345,6 +429,18 @@ export function createUi(app) {
       } else {
         const state = app.getViewState();
         target.value = state.colors?.[key] ?? state.theme.custom[key];
+      }
+      return;
+    }
+    if (target.matches?.('input[data-ui-accent-hex]')) {
+      if (app.setUiAccent(target.value, { rerender: false })) {
+        const state = app.getViewState();
+        target.value = state.ui.accent ?? state.uiAccent ?? target.value;
+        const picker = target.closest('.color-row')?.querySelector('[data-ui-accent]');
+        if (picker) picker.value = state.ui.accent ?? state.uiAccent ?? target.value;
+      } else {
+        const state = app.getViewState();
+        target.value = state.ui.accent ?? state.uiAccent ?? '';
       }
       return;
     }
@@ -437,5 +533,5 @@ export function createUi(app) {
     if (app.hostElement === host) app.hostElement = null;
   }
 
-  return { render, destroy, setPickerHighlight, getShadowRoot: () => shadow };
+  return { render, destroy, syncAppearance, setPickerHighlight, getShadowRoot: () => shadow };
 }

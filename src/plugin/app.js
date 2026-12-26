@@ -17,10 +17,23 @@ import {
   validateBackgroundFile,
 } from './background.js';
 import { generateSelector, hiddenCss, inferLabel, isValidSelector, startPicker } from './hide.js';
+import {
+  UI_THEME_IDS,
+  UI_DESIGN_IDS,
+  UI_SHAPE_IDS,
+  UI_DENSITY_IDS,
+  buildUiAppearance,
+} from './ui-theme.js';
 import { createUi } from './ui.js';
 
-const TABS = new Set(['theme', 'background', 'buttons']);
+const TABS = new Set(['theme', 'background', 'buttons', 'view']);
 const COLOR_KEYS = new Set(['accent', 'background', 'panel', 'text']);
+const UI_OPTION_IDS = {
+  theme: new Set(UI_THEME_IDS),
+  design: new Set(UI_DESIGN_IDS),
+  shape: new Set(UI_SHAPE_IDS),
+  density: new Set(UI_DENSITY_IDS),
+};
 
 export class Customizer {
   constructor(deps = {}) {
@@ -91,6 +104,8 @@ export class Customizer {
   getViewState() {
     const colors = resolveThemeColors(this.settings.theme);
     const bg = this.settings.background;
+    const prefersLight = Boolean(this.win?.matchMedia?.('(prefers-color-scheme: light)')?.matches);
+    const uiAppearance = buildUiAppearance(this.settings.ui, colors, prefersLight);
     return {
       panelOpen: this.uiState.panelOpen,
       picking: this.uiState.picking,
@@ -103,6 +118,10 @@ export class Customizer {
       imageUrl: this.imageUrl,
       entries: this.settings.hide.entries,
       showTrigger: this.settings.ui.showTrigger,
+      ui: this.settings.ui,
+      uiVars: uiAppearance.vars,
+      uiAccent: uiAppearance.palette.accent,
+      uiAutoPreview: uiAppearance.autoPreview,
       message: this.message,
       version: this.version,
       appBgActive: Boolean(bg.showInApp && bg.meta && this.imageUrl),
@@ -166,11 +185,38 @@ export class Customizer {
     this.settings.theme.custom = { ...current, [key]: hex };
     this.message = null;
     this._applyTheme();
+    this.ui?.syncAppearance?.();
     this._save();
     return true;
   }
 
-  // ---------- UI settings ----------
+  // ---------- Customizer appearance (its own theme and design) ----------
+
+  setUiOption(key, value) {
+    const allowed = UI_OPTION_IDS[key];
+    if (!allowed || !allowed.has(value)) return false;
+    if (this.settings.ui[key] === value) return true;
+    this.settings.ui[key] = value;
+    this.message = null;
+    this._save();
+    this.ui?.syncAppearance?.();
+    this.ui?.render();
+    return true;
+  }
+
+  setUiAccent(value, { rerender = true } = {}) {
+    let hex = null;
+    if (value !== null && value !== undefined && value !== '') {
+      hex = normalizeHex(value);
+      if (!hex) return false;
+    }
+    this.settings.ui.accent = hex;
+    this.message = null;
+    this._save();
+    this.ui?.syncAppearance?.();
+    if (rerender) this.ui?.render();
+    return true;
+  }
 
   setShowTrigger(value) {
     this.settings.ui.showTrigger = Boolean(value);
