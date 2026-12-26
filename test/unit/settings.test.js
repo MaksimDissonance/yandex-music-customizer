@@ -20,12 +20,14 @@ test('defaults match the agreed shape', () => {
     text: '#f2f3f5',
   });
   assert.deepEqual(d.background, {
+    source: 'cover',
     showInPlayer: true,
     showInApp: false,
     fit: 'cover',
     dim: 0.35,
     blur: 0,
     meta: null,
+    tracks: [],
   });
   assert.deepEqual(d.hide, { entries: [] });
   assert.deepEqual(d.ui, {
@@ -99,6 +101,39 @@ test('background meta is kept only when complete and valid', () => {
   assert.equal(huge.background.meta, null);
   const zero = normalizeSettings({ background: { meta: { ...meta, width: 0 } } });
   assert.equal(zero.background.meta, null);
+});
+
+test('background source validates, defaults to cover per track, and migrates old settings with a global image', () => {
+  const meta = { name: 'wall.png', type: 'image/png', size: 1024, width: 1920, height: 1080 };
+  assert.equal(normalizeSettings({}).background.source, 'cover');
+  assert.equal(normalizeSettings({ background: { source: 'custom' } }).background.source, 'custom');
+  assert.equal(normalizeSettings({ background: { source: 'weird' } }).background.source, 'cover');
+  // Old saved settings without `source` but with a global image keep using that image.
+  assert.equal(normalizeSettings({ background: { meta } }).background.source, 'custom');
+  assert.equal(normalizeSettings({ background: { source: 'cover', meta } }).background.source, 'cover');
+});
+
+test('per-track background metadata is sanitized, deduplicated and capped at 200', () => {
+  const raw = [];
+  for (let i = 0; i < 230; i += 1) {
+    raw.push({ key: `k${i}`, title: `Track ${i}`, artist: 'Artist', album: 'Album', cover: 'https://img/1', updatedAt: 1000 + i });
+  }
+  raw.unshift(
+    { key: ' k1 ', title: '  Track 1  ', artist: ' A ', album: ' B ', cover: 'https://img/1', updatedAt: 5000 },
+    { key: '', title: 'no key' },
+    { key: 'x'.repeat(1300), title: 'too long key' },
+    { title: 'missing key' },
+  );
+  const tracks = normalizeSettings({ background: { tracks: raw } }).background.tracks;
+  assert.equal(tracks.length, 200);
+  assert.equal(tracks[0].key, 'k1');
+  assert.equal(tracks[0].title, 'Track 1');
+  assert.equal(tracks[0].artist, 'A');
+  assert.equal(tracks[0].album, 'B');
+  assert.equal(tracks[0].updatedAt, 5000);
+  assert.equal(tracks.filter((t) => t.key === 'k1').length, 1);
+  assert.ok(tracks.every((t) => t.key.length <= 1200 && t.title.length <= 200));
+  assert.ok(!tracks.some((t) => t.title === 'too long key' || t.title === 'no key' || t.title === 'missing key'));
 });
 
 test('hide entries are sanitized, deduplicated and capped at 200', () => {

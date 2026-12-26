@@ -4,6 +4,7 @@ import { UI_THEME_IDS, UI_DESIGN_IDS, UI_SHAPE_IDS, UI_DENSITY_IDS } from './ui-
 export const SETTINGS_KEY = 'ymc.settings.v1';
 export const SETTINGS_VERSION = 1;
 export const MAX_HIDE_ENTRIES = 200;
+export const MAX_TRACK_BACKGROUNDS = 200;
 
 const ALLOWED_META_TYPES = new Set([
   'image/png',
@@ -25,12 +26,14 @@ export function createDefaultSettings() {
       custom: { ...DEFAULT_CUSTOM_COLORS },
     },
     background: {
+      source: 'cover',
       showInPlayer: true,
       showInApp: false,
       fit: 'cover',
       dim: 0.35,
       blur: 0,
       meta: null,
+      tracks: [],
     },
     hide: { entries: [] },
     ui: {
@@ -89,6 +92,33 @@ function normalizeMeta(meta) {
   return { name: name.trim(), type, size, width: Math.round(width), height: Math.round(height) };
 }
 
+function normalizeTrackBackgrounds(rawTracks) {
+  if (!Array.isArray(rawTracks)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of rawTracks) {
+    if (out.length >= MAX_TRACK_BACKGROUNDS) break;
+    if (!isObject(entry) || typeof entry.key !== 'string') continue;
+    const key = entry.key.trim();
+    if (key.length < 1 || key.length > 1200 || seen.has(key)) continue;
+    seen.add(key);
+    const text = (value, fallback = '') => (typeof value === 'string' ? value.trim().slice(0, 200) : fallback);
+    const cover = typeof entry.cover === 'string' && /^https?:\/\//i.test(entry.cover.trim())
+      ? entry.cover.trim().slice(0, 600)
+      : '';
+    const updatedAt = Number.isFinite(entry.updatedAt) && entry.updatedAt > 0 ? Math.round(entry.updatedAt) : Date.now();
+    out.push({
+      key,
+      title: text(entry.title, 'Трек') || 'Трек',
+      artist: text(entry.artist),
+      album: text(entry.album),
+      cover,
+      updatedAt,
+    });
+  }
+  return out;
+}
+
 function normalizeEntries(rawEntries) {
   if (!Array.isArray(rawEntries)) return [];
   const out = [];
@@ -140,6 +170,9 @@ export function normalizeSettings(raw) {
   if (Number.isFinite(rawBg.dim)) bg.dim = clamp(rawBg.dim, 0, 0.8);
   if (Number.isFinite(rawBg.blur)) bg.blur = Math.round(clamp(rawBg.blur, 0, 20));
   bg.meta = normalizeMeta(rawBg.meta);
+  if (rawBg.source === 'cover' || rawBg.source === 'custom') bg.source = rawBg.source;
+  else if (bg.meta) bg.source = 'custom';
+  bg.tracks = normalizeTrackBackgrounds(rawBg.tracks);
 
   // Hidden elements
   const rawHide = isObject(raw.hide) ? raw.hide : {};

@@ -121,14 +121,69 @@ function toggleRow({ dataAttr, key, label, sub, checked }) {
 
 function backgroundTab(s) {
   const bg = s.background;
-  const hasImage = Boolean(s.hasImage);
+  const source = bg.source === 'custom' ? 'custom' : 'cover';
   const meta = bg.meta;
-  const dropzone = hasImage
-    ? `<img class="bg-preview" data-bg-preview src="${esc(s.imageUrl)}" alt="Текущий фон">
+  const track = s.track ?? null;
+  const tracks = s.backgroundTracks ?? [];
+  const hasTrackImage = Boolean(track && s.trackImageUrl);
+  const hasGlobalImage = Boolean(s.hasGlobalImage);
+  const effectiveLabel = ({ cover: 'обложка трека', track: 'своя картинка трека', global: 'общая картинка' }[s.effectiveKind] ?? 'фон не задан');
+  const sourceHint = source === 'cover'
+    ? 'Фон автоматически меняется под каждую песню: используется обложка текущего трека.'
+    : 'У каждой песни может быть своя картинка. Если для трека своей нет — показывается общая, а без неё — обложка.';
+
+  const sourceButtons = [
+    ['cover', 'Обложка трека'],
+    ['custom', 'Свои картинки'],
+  ].map(([value, label]) => `<button type="button" class="seg${source === value ? ' is-active' : ''}" data-action="bg-source" data-source="${value}" aria-pressed="${source === value}">${label}</button>`).join('');
+
+  const nowPlaying = track
+    ? `<div class="now-playing" data-now-playing>
+        ${track.coverFallbackUrl
+    ? `<img class="np-cover" src="${esc(track.coverFallbackUrl)}" alt="" loading="lazy">`
+    : `<span class="np-cover np-cover-empty">${icon('image', 18)}</span>`}
+        <div class="np-info">
+          <span class="np-label">Сейчас играет</span>
+          <div class="np-title">${esc(track.title)}</div>
+          <div class="np-artist">${esc([track.artist, track.album].filter(Boolean).join(' · ') || 'Трек')}</div>
+        </div>
+      </div>`
+    : `<div class="now-playing is-empty" data-now-playing>
+        <span class="np-cover np-cover-empty">${icon('image', 18)}</span>
+        <div class="np-info">
+          <span class="np-label">Сейчас играет</span>
+          <div class="np-title">Трек не определён</div>
+          <div class="np-artist">Включи музыку, чтобы фон менялся для каждой песни</div>
+        </div>
+      </div>`;
+
+  const trackDropzone = !track ? '' : hasTrackImage
+    ? `<img class="bg-preview" data-track-bg-preview src="${esc(s.trackImageUrl)}" alt="Картинка трека">
+       <span class="dropzone-badge">${esc(track.title)} · нажми, чтобы заменить</span>`
+    : `<span class="dropzone-icon">${icon('upload', 20)}</span>
+       <span class="dropzone-title">Загрузить для этого трека</span>
+       <span class="dropzone-sub">Картинка будет показываться, когда играет «${esc(track.title)}»</span>`;
+
+  const globalDropzone = hasGlobalImage
+    ? `<img class="bg-preview" data-bg-preview src="${esc(s.imageUrl)}" alt="Общая картинка">
        <span class="dropzone-badge">${esc(meta?.name ?? 'Фон')} · нажми, чтобы заменить</span>`
     : `<span class="dropzone-icon">${icon('upload', 20)}</span>
-       <span class="dropzone-title">Загрузить картинку</span>
-       <span class="dropzone-sub">Нажми или перетащи файл сюда<br>PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+       <span class="dropzone-title">Загрузить общую картинку</span>
+       <span class="dropzone-sub">Для треков без своей картинки<br>PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+
+  const trackList = tracks.length
+    ? `<div class="entries track-list">${tracks.map((item) => `
+        <div class="entry track-entry" data-track-entry data-track-key="${esc(item.key)}">
+          ${item.cover
+    ? `<img class="track-thumb" src="${esc(item.cover)}" alt="" loading="lazy">`
+    : `<span class="track-thumb track-thumb-empty">${icon('image', 14)}</span>`}
+          <div class="entry-info">
+            <div class="entry-label">${esc(item.title)}</div>
+            <div class="entry-selector">${esc([item.artist, item.album].filter(Boolean).join(' · ') || 'Трек')}</div>
+          </div>
+          <button type="button" class="entry-btn danger" data-action="track-bg-delete" data-track-key="${esc(item.key)}" aria-label="Удалить картинку трека" title="Удалить картинку трека">${icon('trash', 15)}</button>
+        </div>`).join('')}</div>`
+    : '<div class="empty">Пока ни одной. Загрузи картинку для текущего трека — она появится здесь.</div>';
 
   const fits = [
     ['cover', 'Заполнить'],
@@ -136,18 +191,47 @@ function backgroundTab(s) {
     ['stretch', 'Растянуть'],
   ].map(([value, label]) => `<button type="button" class="seg${bg.fit === value ? ' is-active' : ''}" data-action="fit" data-fit="${value}" aria-pressed="${bg.fit === value}">${label}</button>`).join('');
 
+  const customSections = source === 'custom' ? `
+    <div class="section">
+      <h3 class="section-title">Картинка этого трека</h3>
+      ${track
+    ? `<div class="dropzone track-dropzone${hasTrackImage ? ' has-image' : ''}" data-track-dropzone data-action="track-bg-pick" role="button" tabindex="0" aria-label="Выбрать картинку для текущего трека">${trackDropzone}</div>
+         ${hasTrackImage ? `<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="track-bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="track-bg-remove">Убрать у трека</button></div>` : ''}
+         <input class="file-input" data-track-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">`
+    : '<div class="empty">Включи трек — и здесь появится загрузка картинки для него.</div>'}
+    </div>
+    <div class="section">
+      <h3 class="section-title">Общая картинка</h3>
+      <div class="dropzone${hasGlobalImage ? ' has-image' : ''}" data-dropzone data-action="bg-pick" role="button" tabindex="0" aria-label="Выбрать общую картинку фона">${globalDropzone}</div>
+      ${hasGlobalImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="bg-remove">Убрать общую</button></div>' : ''}
+      <input class="file-input" data-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
+      <p class="hint" style="margin-top:9px">Используется для песен без своей картинки. Если общей нет — показывается обложка трека.</p>
+    </div>
+    <div class="section">
+      <div class="section-head">
+        <h3 class="section-title">Свои картинки треков</h3>
+        ${tracks.length ? `<span class="count-chip">${tracks.length}</span>` : ''}
+      </div>
+      ${trackList}
+    </div>` : '';
+
   return `
     <div class="section">
-      <h3 class="section-title">Картинка</h3>
-      <div class="dropzone${hasImage ? ' has-image' : ''}" data-dropzone data-action="bg-pick" role="button" tabindex="0" aria-label="Выбрать картинку фона">${dropzone}</div>
-      ${hasImage ? `<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="bg-remove">Убрать картинку</button></div>` : ''}
-      <input class="file-input" data-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
+      <h3 class="section-title">Для каждой песни</h3>
+      <div class="segmented two" role="group" aria-label="Источник фона">${sourceButtons}</div>
+      <p class="hint" style="margin-top:9px">${sourceHint}</p>
+      <p class="hint" style="margin-top:5px">Сейчас: <strong>${esc(effectiveLabel)}</strong>.</p>
     </div>
+    <div class="section">
+      <h3 class="section-title">Сейчас играет</h3>
+      ${nowPlaying}
+    </div>
+    ${customSections}
     <div class="section">
       <h3 class="section-title">Где показывать</h3>
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Заменить цвет, который берётся из обложки', checked: bg.showInPlayer })}
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон за панелями, списками и плеером', checked: bg.showInApp })}
-      <p class="hint" style="margin-top:8px">Картинка хранится локально в профиле Яндекс Музыки и никуда не отправляется.</p>
+      <p class="hint" style="margin-top:8px">Картинки и настройки хранятся локально в профиле Яндекс Музыки и никуда не отправляются.</p>
     </div>
     <div class="section">
       <h3 class="section-title">Как вписать</h3>
@@ -352,8 +436,8 @@ export function createUi(app) {
     box.style.height = `${Math.max(0, Math.round(rect.height ?? 0))}px`;
   }
 
-  function triggerFileInput() {
-    const input = shadow.querySelector('[data-file-input]');
+  function triggerFileInput(kind = 'global') {
+    const input = shadow.querySelector(kind === 'track' ? '[data-track-file-input]' : '[data-file-input]');
     if (input) input.click();
   }
 
@@ -368,8 +452,13 @@ export function createUi(app) {
       case 'theme-original': app.selectOriginalTheme(); break;
       case 'preset': app.selectPreset(target.dataset.preset); break;
       case 'bg-pick':
-      case 'bg-replace': triggerFileInput(); break;
+      case 'bg-replace': triggerFileInput('global'); break;
       case 'bg-remove': app.removeBackground(); break;
+      case 'bg-source': app.setBackgroundOption({ source: target.dataset.source }); break;
+      case 'track-bg-pick':
+      case 'track-bg-replace': triggerFileInput('track'); break;
+      case 'track-bg-remove': app.removeTrackBackground(app.getViewState().track?.key); break;
+      case 'track-bg-delete': app.removeTrackBackground(target.dataset.trackKey); break;
       case 'fit': app.setBackgroundOption({ fit: target.dataset.fit }); break;
       case 'pick-start': app.startPicking(); break;
       case 'entry-toggle': app.toggleEntry(target.dataset.entryId); break;
@@ -461,6 +550,12 @@ export function createUi(app) {
       const file = target.files?.[0];
       target.value = '';
       if (file) app.setBackgroundFile(file);
+      return;
+    }
+    if (target.matches?.('input[data-track-file-input]')) {
+      const file = target.files?.[0];
+      target.value = '';
+      if (file) app.assignTrackBackground(file);
     }
   }
 
@@ -472,9 +567,14 @@ export function createUi(app) {
       target.blur();
       return;
     }
+    if (target.matches?.('[data-track-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      triggerFileInput('track');
+      return;
+    }
     if (target.matches?.('[data-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
-      triggerFileInput();
+      triggerFileInput('global');
     }
   }
 

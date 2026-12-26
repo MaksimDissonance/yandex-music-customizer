@@ -763,6 +763,89 @@ svg { display: block; flex: none; }
 }
 .file-input { display: none !important; }
 
+.now-playing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--u-border);
+  border-radius: var(--u-radius-tile);
+  background: var(--u-surface);
+  box-shadow: var(--u-shadow-soft);
+}
+.np-cover {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: var(--u-radius-small);
+  object-fit: cover;
+  background: var(--u-surface-2);
+  border: 1px solid color-mix(in srgb, var(--u-border) 70%, transparent);
+}
+.np-cover-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--u-muted);
+}
+.np-info { min-width: 0; flex: 1 1 auto; }
+.np-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--u-accent-soft-ink);
+}
+.np-title {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  color: var(--u-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.np-artist {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--u-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.now-playing.is-empty .np-label { color: var(--u-muted); }
+
+.track-thumb {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: calc(var(--u-radius-small) - 2px);
+  object-fit: cover;
+  background: var(--u-surface-2);
+  border: 1px solid color-mix(in srgb, var(--u-border) 70%, transparent);
+}
+.track-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--u-muted);
+}
+.count-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--u-accent-soft);
+  color: var(--u-accent-soft-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 /* ---------- Buttons (hide) tab ---------- */
 
 .pick-cta {

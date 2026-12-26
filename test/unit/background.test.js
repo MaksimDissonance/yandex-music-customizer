@@ -10,6 +10,10 @@ import {
   saveBackgroundBlob,
   loadBackgroundBlob,
   deleteBackgroundBlob,
+  saveAssetBlob,
+  loadAssetBlob,
+  deleteAssetBlob,
+  trackAssetKey,
   backgroundCss,
 } from '../../src/plugin/background.js';
 
@@ -115,6 +119,25 @@ test('IndexedDB helpers round-trip a background blob', async () => {
   assert.equal(loaded.type, 'image/png');
   await deleteBackgroundBlob();
   assert.equal(await loadBackgroundBlob(), null);
+});
+
+test('generic asset store keeps per-track blobs separate from the global background', async () => {
+  const keyA = trackAssetKey('ms|A');
+  const keyB = trackAssetKey('ms|B');
+  await deleteAssetBlob(keyA);
+  await deleteAssetBlob(keyB);
+  await saveBackgroundBlob(new Blob(['global'], { type: 'image/png' }));
+  await saveAssetBlob(keyA, new Blob(['track-a'], { type: 'image/png' }));
+  await saveAssetBlob(keyB, new Blob(['track-b'], { type: 'image/png' }));
+  assert.equal((await loadBackgroundBlob()).size, 6);
+  assert.equal((await loadAssetBlob(keyA)).size, 7);
+  assert.equal((await loadAssetBlob(keyB)).size, 7);
+  await deleteAssetBlob(keyA);
+  assert.equal(await loadAssetBlob(keyA), null);
+  assert.equal((await loadAssetBlob(keyB)).size, 7);
+  assert.equal((await loadBackgroundBlob()).size, 6);
+  await deleteAssetBlob(keyB);
+  await deleteBackgroundBlob();
 });
 
 test('backgroundCss returns null without meta, image or enabled targets', () => {

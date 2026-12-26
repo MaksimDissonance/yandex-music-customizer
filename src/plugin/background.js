@@ -178,16 +178,32 @@ async function withStore(mode, operation, idb) {
   }
 }
 
+export function saveAssetBlob(key, blob, idb = globalThis.indexedDB) {
+  return withStore('readwrite', (store) => store.put(blob, key), idb);
+}
+
+export function loadAssetBlob(key, idb = globalThis.indexedDB) {
+  return withStore('readonly', (store) => store.get(key), idb).then((value) => value ?? null);
+}
+
+export function deleteAssetBlob(key, idb = globalThis.indexedDB) {
+  return withStore('readwrite', (store) => store.delete(key), idb);
+}
+
+export function trackAssetKey(trackKey) {
+  return `track:${trackKey}`;
+}
+
 export function saveBackgroundBlob(blob, idb = globalThis.indexedDB) {
-  return withStore('readwrite', (store) => store.put(blob, BACKGROUND_KEY), idb);
+  return saveAssetBlob(BACKGROUND_KEY, blob, idb);
 }
 
 export function loadBackgroundBlob(idb = globalThis.indexedDB) {
-  return withStore('readonly', (store) => store.get(BACKGROUND_KEY), idb).then((value) => value ?? null);
+  return loadAssetBlob(BACKGROUND_KEY, idb);
 }
 
 export function deleteBackgroundBlob(idb = globalThis.indexedDB) {
-  return withStore('readwrite', (store) => store.delete(BACKGROUND_KEY), idb);
+  return deleteAssetBlob(BACKGROUND_KEY, idb);
 }
 
 function cssUrl(url) {

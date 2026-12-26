@@ -92,6 +92,7 @@ test('UI file input, fit, toggles and dim range drive the controller', async () 
   shadowOf(app).querySelector('[data-tab="background"]');
   shadowOf(app).querySelector('[data-action="tab"][data-tab="background"]').click();
   assert.equal(app.getViewState().activeTab, 'background');
+  shadowOf(app).querySelector('[data-action="bg-source"][data-source="custom"]').click();
 
   const input = shadowOf(app).querySelector('[data-file-input]');
   Object.defineProperty(input, 'files', { value: [makeFile(env.win, [9, 9, 9], 'ui.png')], configurable: true });

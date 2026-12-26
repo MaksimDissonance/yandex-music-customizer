@@ -6,16 +6,21 @@ import {
   resolveThemeColors,
   themeCss,
 } from './theme.js';
-import { MAX_HIDE_ENTRIES, createDefaultSettings, loadSettings, saveSettings } from './settings.js';
+import { MAX_HIDE_ENTRIES, MAX_TRACK_BACKGROUNDS, createDefaultSettings, loadSettings, saveSettings } from './settings.js';
 import {
   backgroundCss,
   createBlurredImageBlob,
   decodeImageFile,
+  deleteAssetBlob,
   deleteBackgroundBlob,
+  loadAssetBlob,
   loadBackgroundBlob,
+  saveAssetBlob,
   saveBackgroundBlob,
+  trackAssetKey,
   validateBackgroundFile,
 } from './background.js';
+import { readCurrentTrack } from './track.js';
 import { generateSelector, hiddenCss, inferLabel, isValidSelector, startPicker } from './hide.js';
 import {
   UI_THEME_IDS,
@@ -45,6 +50,9 @@ export class Customizer {
     this.createObjectURL = deps.createObjectURL ?? ((blob) => URL.createObjectURL(blob));
     this.revokeObjectURL = deps.revokeObjectURL ?? ((url) => URL.revokeObjectURL(url));
     this.blurFactory = deps.blurFactory ?? createBlurredImageBlob;
+    this.fetchImpl = deps.fetchImpl ?? (globalThis.fetch ? globalThis.fetch.bind(globalThis) : null);
+    this.readTrack = deps.readTrack ?? ((doc, win) => readCurrentTrack(doc, win));
+    this.trackPollMs = deps.trackPollMs ?? 800;
     this.version = deps.version ?? '1.0.0';
 
     this.settings = createDefaultSettings();
@@ -54,12 +62,30 @@ export class Customizer {
     this.hostElement = null;
     this.backdrop = null;
 
+    // Global (fallback) image
     this.imageBlob = null;
     this.imageUrl = null;
-    this.blurredBlob = null;
-    this.blurredUrl = null;
+    // Current track custom image
+    this.track = null;
+    this.trackImageBlob = null;
+    this.trackImageUrl = null;
+    this.trackImageMeta = null;
+    // Current track cover (remote URL shown immediately, upgraded to a fetched object URL)
+    this.coverBlob = null;
+    this.coverObjectUrl = null;
+    this.coverBaseUrl = null;
+    // Blur derivative of whichever background is effective right now
+    this.effectiveBlurBlob = null;
+    this.effectiveBlurUrl = null;
+    this.effectiveBlurKey = null;
     this.blurToken = 0;
-    this._decodeSeq = 0;
+    this.trackAssetToken = 0;
+    this.trackLoadPromise = null;
+    this.trackAssetsLoaded = true;
+    this.trackPollTimer = null;
+    this.trackObserver = null;
+    this.trackDebounceTimer = null;
+    this._destroyed = false;
 
     this.pickerStop = null;
 
@@ -73,21 +99,31 @@ export class Customizer {
     this._ensureBackdrop();
     this._applyTheme();
     await this._loadBackgroundFromStorage();
+    // Start tracking the playing song immediately: the cover URL gives every song its own
+    // background right away; the high-res cover blob and per-track image load asynchronously.
+    this._beginTrack(this._readTrackSafe());
+    const token = this.trackAssetToken;
+    this.trackLoadPromise = this._finishTrack(this.track, token).catch((error) => {
+      console.error('[YMC] track assets failed', error);
+    });
     this._applyHidden();
     this.ui = createUi(this);
     this.ui.render();
     this.doc.addEventListener('keydown', this._onKeyDown, true);
     this.doc.addEventListener('dragover', this._onDragOver);
     this.doc.addEventListener('drop', this._onDrop);
+    this._startTrackTracking();
   }
 
   destroy() {
+    this._destroyed = true;
+    this._stopTrackTracking();
     this.pickerStop?.();
     this.pickerStop = null;
     this.doc.removeEventListener('keydown', this._onKeyDown, true);
     this.doc.removeEventListener('dragover', this._onDragOver);
     this.doc.removeEventListener('drop', this._onDrop);
-    this._revokeUrls();
+    this._revokeAllUrls();
     this.ui?.destroy();
     this.ui = null;
     this.hostElement = null;
@@ -106,6 +142,7 @@ export class Customizer {
     const bg = this.settings.background;
     const prefersLight = Boolean(this.win?.matchMedia?.('(prefers-color-scheme: light)')?.matches);
     const uiAppearance = buildUiAppearance(this.settings.ui, colors, prefersLight);
+    const effective = this._getEffectiveBackground();
     return {
       panelOpen: this.uiState.panelOpen,
       picking: this.uiState.picking,
@@ -114,7 +151,13 @@ export class Customizer {
       colors,
       presets: PRESETS,
       background: bg,
-      hasImage: Boolean(bg.meta && this.imageUrl),
+      hasImage: Boolean(effective?.url),
+      hasGlobalImage: Boolean(bg.meta && this.imageUrl),
+      hasTrackImage: Boolean(this.track && this.trackImageUrl),
+      effectiveKind: effective?.kind ?? null,
+      track: this.track,
+      trackImageUrl: this.trackImageUrl,
+      backgroundTracks: bg.tracks,
       imageUrl: this.imageUrl,
       entries: this.settings.hide.entries,
       showTrigger: this.settings.ui.showTrigger,
@@ -124,7 +167,7 @@ export class Customizer {
       uiAutoPreview: uiAppearance.autoPreview,
       message: this.message,
       version: this.version,
-      appBgActive: Boolean(bg.showInApp && bg.meta && this.imageUrl),
+      appBgActive: Boolean(effective?.url && bg.showInApp),
     };
   }
 
@@ -228,16 +271,19 @@ export class Customizer {
     this.blurToken += 1;
     this.pickerStop?.();
     this.pickerStop = null;
-    this._revokeUrls();
-    this.imageBlob = null;
+    const oldTrackKeys = this.settings.background.tracks.map((item) => item.key);
+    this._clearEffectiveBlur();
+    this._clearGlobalImage();
+    this._clearTrackCustomImage();
     this.settings = createDefaultSettings();
     this.uiState.picking = false;
     this.uiState.activeTab = 'theme';
     this.message = null;
     try {
       await deleteBackgroundBlob(this.idb);
+      await Promise.all(oldTrackKeys.map((key) => deleteAssetBlob(trackAssetKey(key), this.idb)));
     } catch {
-      // There may be no stored blob or IndexedDB may be unavailable; reset still proceeds.
+      // There may be no stored blobs or IndexedDB may be unavailable; reset still proceeds.
     }
     this._applyTheme();
     this._applyHidden();
@@ -250,8 +296,10 @@ export class Customizer {
   setBackgroundOption(patch, { rerender = true } = {}) {
     if (!patch || typeof patch !== 'object') return false;
     const bg = this.settings.background;
+    const beforeKey = this._getEffectiveBackground()?.key ?? null;
     let blurChanged = false;
 
+    if ('source' in patch && (patch.source === 'cover' || patch.source === 'custom')) bg.source = patch.source;
     if ('showInPlayer' in patch) bg.showInPlayer = Boolean(patch.showInPlayer);
     if ('showInApp' in patch) bg.showInApp = Boolean(patch.showInApp);
     if ('fit' in patch && ['cover', 'contain', 'stretch'].includes(patch.fit)) bg.fit = patch.fit;
@@ -266,29 +314,26 @@ export class Customizer {
       }
     }
 
+    const afterKey = this._getEffectiveBackground()?.key ?? null;
     this.message = null;
-    if (blurChanged) {
-      if (bg.blur <= 0) {
-        this.blurToken += 1;
-        this._clearBlurred();
-      } else if (this.imageBlob) {
-        this._refreshBlur();
-      }
+    if (blurChanged && bg.blur <= 0) {
+      this.blurToken += 1;
+      this._clearEffectiveBlur();
     }
     this._applyBackground();
     this._save();
+    if (bg.blur > 0 && (blurChanged || beforeKey !== afterKey)) this._updateBlurForEffective();
     if (rerender) this.ui?.render();
     return true;
   }
 
-  async setBackgroundFile(file) {
+  async _prepareImageFile(file) {
     this.message = null;
     const check = validateBackgroundFile(file);
     if (!check.ok) {
       this._setError(check.error);
       return { ok: false, error: check.error };
     }
-
     let info;
     try {
       info = await decodeImageFile(file, {
@@ -301,7 +346,6 @@ export class Customizer {
       this._setError(text);
       return { ok: false, error: text };
     }
-
     // Copy the bytes into a plain Blob: File objects from DOM realms do not always
     // survive IndexedDB structured cloning in tests, and this keeps the stored asset immutable.
     let storedBlob = file;
@@ -311,6 +355,13 @@ export class Customizer {
     } catch {
       storedBlob = file;
     }
+    return { ok: true, info, storedBlob, file };
+  }
+
+  async setBackgroundFile(file) {
+    const prepared = await this._prepareImageFile(file);
+    if (!prepared.ok) return prepared;
+    const { info, storedBlob, file: sourceFile } = prepared;
     try {
       await saveBackgroundBlob(storedBlob, this.idb);
     } catch {
@@ -320,43 +371,133 @@ export class Customizer {
     }
 
     this.blurToken += 1;
+    this._clearEffectiveBlur();
     const oldImageUrl = this.imageUrl;
-    const oldBlurredUrl = this.blurredUrl;
     this.imageBlob = storedBlob;
     this.imageUrl = this.createObjectURL(storedBlob);
-    this.blurredBlob = null;
-    this.blurredUrl = null;
     if (oldImageUrl) this._safeRevoke(oldImageUrl);
-    if (oldBlurredUrl) this._safeRevoke(oldBlurredUrl);
 
     this.settings.background.meta = {
-      name: file.name || 'image',
-      type: file.type,
-      size: file.size,
+      name: sourceFile.name || 'image',
+      type: sourceFile.type,
+      size: sourceFile.size,
       width: info.width,
       height: info.height,
     };
-    this.message = { type: 'success', text: 'Картинка установлена.' };
+    this.settings.background.source = 'custom';
+    this.message = { type: 'success', text: 'Общая картинка установлена.' };
     this._applyBackground();
-    if (this.settings.background.blur > 0) await this._refreshBlur();
+    if (this.settings.background.blur > 0) await this._updateBlurForEffective();
     this._save();
     this.ui?.render();
     return { ok: true };
   }
 
+  async assignTrackBackground(file, trackOverride = null) {
+    const track = trackOverride ?? this.track;
+    if (!track) {
+      const text = 'Сейчас нет активного трека — включи музыку и попробуй снова.';
+      this._setError(text);
+      return { ok: false, error: text };
+    }
+    const prepared = await this._prepareImageFile(file);
+    if (!prepared.ok) return prepared;
+    const { info, storedBlob, file: sourceFile } = prepared;
+    try {
+      await saveAssetBlob(trackAssetKey(track.key), storedBlob, this.idb);
+    } catch {
+      const text = 'Не удалось сохранить картинку трека в профиле приложения.';
+      this._setError(text);
+      return { ok: false, error: text };
+    }
+
+    const tracks = this.settings.background.tracks;
+    const meta = {
+      key: track.key,
+      title: track.title || 'Трек',
+      artist: track.artist || '',
+      album: track.album || '',
+      cover: track.coverFallbackUrl || '',
+      updatedAt: Date.now(),
+    };
+    const index = tracks.findIndex((item) => item.key === track.key);
+    if (index >= 0) tracks[index] = meta;
+    else tracks.unshift(meta);
+    while (tracks.length > MAX_TRACK_BACKGROUNDS) {
+      const evicted = tracks.pop();
+      if (evicted) deleteAssetBlob(trackAssetKey(evicted.key), this.idb).catch(() => {});
+    }
+
+    this.settings.background.source = 'custom';
+    if (this.track && this.track.key === track.key) {
+      this.blurToken += 1;
+      this._clearEffectiveBlur();
+      const oldUrl = this.trackImageUrl;
+      this.trackImageBlob = storedBlob;
+      this.trackImageUrl = this.createObjectURL(storedBlob);
+      this.trackImageMeta = {
+        name: sourceFile.name || 'image',
+        type: sourceFile.type,
+        size: sourceFile.size,
+        width: info.width,
+        height: info.height,
+      };
+      if (oldUrl) this._safeRevoke(oldUrl);
+      this.message = { type: 'success', text: `Картинка для трека «${track.title}» установлена.` };
+      this._applyBackground();
+      if (this.settings.background.blur > 0) await this._updateBlurForEffective();
+    } else {
+      this.message = { type: 'success', text: `Картинка для трека «${track.title}» сохранена.` };
+    }
+    this._save();
+    this.ui?.render();
+    return { ok: true };
+  }
+
+  async removeTrackBackground(key) {
+    const tracks = this.settings.background.tracks;
+    const existing = tracks.find((item) => item.key === key);
+    if (!existing) return;
+    this.settings.background.tracks = tracks.filter((item) => item.key !== key);
+    let deleteFailed = false;
+    try {
+      await deleteAssetBlob(trackAssetKey(key), this.idb);
+    } catch {
+      deleteFailed = true;
+    }
+    if (this.track && this.track.key === key) {
+      this.blurToken += 1;
+      this._clearEffectiveBlur();
+      this._clearTrackCustomImage();
+      this.message = deleteFailed
+        ? { type: 'error', text: 'Картинка убрана из списка, но файл не удалось стереть из хранилища.' }
+        : { type: 'success', text: 'Картинка трека удалена.' };
+      this._applyBackground();
+      if (this.settings.background.blur > 0) this._updateBlurForEffective();
+    } else {
+      this.message = deleteFailed ? { type: 'error', text: 'Не удалось удалить картинку трека из хранилища.' } : null;
+    }
+    this._save();
+    this.ui?.render();
+  }
+
   async removeBackground() {
+    const bg = this.settings.background;
+    const beforeKey = this._getEffectiveBackground()?.key ?? null;
     this.blurToken += 1;
-    this._revokeUrls();
-    this.imageBlob = null;
+    this._clearEffectiveBlur();
+    this._clearGlobalImage();
     this.settings.background.meta = null;
     this.message = null;
     try {
       await deleteBackgroundBlob(this.idb);
     } catch {
-      this.message = { type: 'error', text: 'Не удалось удалить картинку из профиля приложения.' };
+      this.message = { type: 'error', text: 'Не удалось удалить общую картинку из профиля приложения.' };
     }
     this._save();
     this._applyBackground();
+    const afterKey = this._getEffectiveBackground()?.key ?? null;
+    if (bg.blur > 0 && beforeKey !== afterKey) this._updateBlurForEffective();
     this.ui?.render();
   }
 
@@ -389,7 +530,7 @@ export class Customizer {
       this.imageBlob = blob;
       this.imageUrl = this.createObjectURL(blob);
       this._applyBackground();
-      if (this.settings.background.blur > 0) await this._refreshBlur();
+      if (this.settings.background.blur > 0) await this._updateBlurForEffective();
     } catch {
       this.imageBlob = null;
       this.imageUrl = null;
@@ -400,35 +541,223 @@ export class Customizer {
     }
   }
 
-  async _refreshBlur() {
+  // ---------- Current track, per-track and cover backgrounds ----------
+
+  _readTrackSafe() {
+    try {
+      return this.readTrack?.(this.doc, this.win) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  _startTrackTracking() {
+    if (this.trackPollMs > 0) {
+      this.trackPollTimer = setInterval(() => this._pollTrack(), this.trackPollMs);
+      this.trackPollTimer?.unref?.();
+    }
+    try {
+      if (typeof MutationObserver !== 'undefined' && this.doc.body) {
+        this.trackObserver = new MutationObserver(() => this._scheduleTrackCheck());
+        this.trackObserver.observe(this.doc.body, { childList: true, subtree: true, characterData: true });
+      }
+    } catch {
+      this.trackObserver = null;
+    }
+  }
+
+  _stopTrackTracking() {
+    if (this.trackPollTimer) {
+      clearInterval(this.trackPollTimer);
+      this.trackPollTimer = null;
+    }
+    if (this.trackDebounceTimer) {
+      clearTimeout(this.trackDebounceTimer);
+      this.trackDebounceTimer = null;
+    }
+    try { this.trackObserver?.disconnect(); } catch { /* ignore */ }
+    this.trackObserver = null;
+  }
+
+  _scheduleTrackCheck() {
+    if (this._destroyed || this.trackDebounceTimer) return;
+    this.trackDebounceTimer = setTimeout(() => {
+      this.trackDebounceTimer = null;
+      this._pollTrack();
+    }, 120);
+    this.trackDebounceTimer?.unref?.();
+  }
+
+  _pollTrack() {
+    if (this._destroyed) return;
+    const track = this._readTrackSafe();
+    if ((track?.key ?? null) === (this.track?.key ?? null)) return;
+    this.syncTrack().catch((error) => console.error('[YMC] track sync failed', error));
+  }
+
+  /**
+   * Re-reads the current song and switches all per-track assets. Public so tests and
+   * debugging can force an immediate sync; the plugin normally calls it via polling
+   * and a MutationObserver when Media Session metadata or the Player Bar changes.
+   */
+  async syncTrack({ force = false } = {}) {
+    const track = this._readTrackSafe();
+    const same = (track?.key ?? null) === (this.track?.key ?? null);
+    if (same && !force) {
+      if (this.trackLoadPromise) await this.trackLoadPromise;
+      return this.track;
+    }
+    this._beginTrack(track);
+    const token = this.trackAssetToken;
+    this.trackLoadPromise = this._finishTrack(track, token);
+    await this.trackLoadPromise;
+    return this.track;
+  }
+
+  _beginTrack(track) {
+    this.trackAssetToken += 1;
+    this.blurToken += 1;
+    this._clearEffectiveBlur();
+    this._clearTrackCustomImage();
+    this._clearCurrentCover();
+    this.track = track ?? null;
+    this.trackAssetsLoaded = !track;
+    // Show the high-res remote cover (1000x1000) instantly; once fetched, it is swapped
+    // for a local object URL of the same image so blur/caching work offline.
+    this.coverBaseUrl = track?.coverUrl ?? track?.coverFallbackUrl ?? null;
+    this._applyBackground();
+    this.ui?.render();
+  }
+
+  async _finishTrack(track, token) {
+    if (!track) {
+      this.trackAssetsLoaded = true;
+      return;
+    }
+    // 1. Per-track custom picture from IndexedDB.
+    let stored = null;
+    try {
+      stored = await loadAssetBlob(trackAssetKey(track.key), this.idb);
+    } catch {
+      stored = null;
+    }
+    if (token !== this.trackAssetToken) return;
+    if (stored) {
+      this.trackImageBlob = stored;
+      this.trackImageUrl = this.createObjectURL(stored);
+      this.trackImageMeta = { name: track.title || 'Трек' };
+    }
+
+    // 2. High-resolution cover blob (the remote cover URL is already shown as an instant fallback).
+    let coverBlob = null;
+    if (track.coverUrl && this.fetchImpl) {
+      try {
+        const response = await this.fetchImpl(track.coverUrl, { cache: 'force-cache' });
+        if (response?.ok) {
+          const blob = await response.blob();
+          if (blob && blob.size > 0) coverBlob = blob;
+        }
+      } catch {
+        coverBlob = null;
+      }
+    }
+    if (token !== this.trackAssetToken) return;
+    if (coverBlob) {
+      const oldUrl = this.coverObjectUrl;
+      this.coverBlob = coverBlob;
+      this.coverObjectUrl = this.createObjectURL(coverBlob);
+      this.coverBaseUrl = this.coverObjectUrl;
+      if (oldUrl) this._safeRevoke(oldUrl);
+    }
+
+    this.trackAssetsLoaded = true;
+    this._applyBackground();
+    if (this.settings.background.blur > 0) await this._updateBlurForEffective();
+    if (token !== this.trackAssetToken) return;
+    this.ui?.render();
+  }
+
+  _getEffectiveBackground() {
+    const bg = this.settings.background;
+    const globalEff = this.imageUrl
+      ? { key: 'global', kind: 'global', url: this.imageUrl, blob: this.imageBlob, meta: bg.meta ?? { name: 'image' } }
+      : null;
+    const trackEff = (this.track && this.trackImageUrl)
+      ? {
+        key: `track:${this.track.key}`,
+        kind: 'track',
+        url: this.trackImageUrl,
+        blob: this.trackImageBlob,
+        meta: this.trackImageMeta ?? { name: this.track.title || 'Трек' },
+      }
+      : null;
+    const coverEff = (this.track && this.coverBaseUrl)
+      ? {
+        key: `cover:${this.track.key}`,
+        kind: 'cover',
+        url: this.coverBaseUrl,
+        blob: this.coverBlob,
+        meta: { name: this.track.title || 'Обложка трека' },
+      }
+      : null;
+
+    if (bg.source === 'custom') return trackEff ?? globalEff ?? coverEff ?? null;
+    return coverEff ?? globalEff ?? null;
+  }
+
+  async _updateBlurForEffective() {
     const token = ++this.blurToken;
     const blur = this.settings.background.blur;
-    const blob = this.imageBlob;
-    if (!blob || blur <= 0) {
+    const eff = this._getEffectiveBackground();
+    if (!eff || blur <= 0 || !eff.blob) {
       if (token === this.blurToken) {
-        this._clearBlurred();
+        this._clearEffectiveBlur();
         this._applyBackground();
       }
       return;
     }
     let blurred = null;
     try {
-      blurred = await this.blurFactory(blob, blur);
+      blurred = await this.blurFactory(eff.blob, blur);
     } catch {
       blurred = null;
     }
-    if (token !== this.blurToken || this.imageBlob !== blob) return;
-    const oldUrl = this.blurredUrl;
-    this.blurredBlob = blurred ?? null;
-    this.blurredUrl = blurred ? this.createObjectURL(blurred) : null;
+    if (token !== this.blurToken) return;
+    const current = this._getEffectiveBackground();
+    if (!current || current.key !== eff.key || this.settings.background.blur <= 0) return;
+    const oldUrl = this.effectiveBlurUrl;
+    this.effectiveBlurBlob = blurred ?? null;
+    this.effectiveBlurUrl = blurred ? this.createObjectURL(blurred) : null;
+    this.effectiveBlurKey = blurred ? eff.key : null;
     if (oldUrl) this._safeRevoke(oldUrl);
     this._applyBackground();
   }
 
-  _clearBlurred() {
-    if (this.blurredUrl) this._safeRevoke(this.blurredUrl);
-    this.blurredUrl = null;
-    this.blurredBlob = null;
+  _clearEffectiveBlur() {
+    if (this.effectiveBlurUrl) this._safeRevoke(this.effectiveBlurUrl);
+    this.effectiveBlurUrl = null;
+    this.effectiveBlurBlob = null;
+    this.effectiveBlurKey = null;
+  }
+
+  _clearGlobalImage() {
+    if (this.imageUrl) this._safeRevoke(this.imageUrl);
+    this.imageUrl = null;
+    this.imageBlob = null;
+  }
+
+  _clearTrackCustomImage() {
+    if (this.trackImageUrl) this._safeRevoke(this.trackImageUrl);
+    this.trackImageUrl = null;
+    this.trackImageBlob = null;
+    this.trackImageMeta = null;
+  }
+
+  _clearCurrentCover() {
+    if (this.coverObjectUrl) this._safeRevoke(this.coverObjectUrl);
+    this.coverObjectUrl = null;
+    this.coverBlob = null;
+    this.coverBaseUrl = null;
   }
 
   _setError(text) {
@@ -611,11 +940,13 @@ export class Customizer {
 
   _applyBackground() {
     const bg = this.settings.background;
+    const eff = this._getEffectiveBackground();
+    const blurredUrl = (eff && this.effectiveBlurKey === eff.key && bg.blur > 0) ? this.effectiveBlurUrl : null;
     const prefersLight = Boolean(this.win?.matchMedia?.('(prefers-color-scheme: light)')?.matches);
     const css = backgroundCss({
-      background: bg,
-      imageUrl: this.imageUrl,
-      blurredUrl: this.blurredUrl,
+      background: eff ? { ...bg, meta: eff.meta } : { ...bg, meta: null },
+      imageUrl: eff?.url ?? null,
+      blurredUrl,
       themeColors: resolveThemeColors(this.settings.theme),
       prefersLight,
     });
@@ -684,12 +1015,10 @@ export class Customizer {
     if (this.uiState.panelOpen || this.uiState.picking) event.preventDefault();
   }
 
-  _revokeUrls() {
-    for (const url of [this.imageUrl, this.blurredUrl]) {
-      if (url) this._safeRevoke(url);
-    }
-    this.imageUrl = null;
-    this.blurredUrl = null;
-    this.blurredBlob = null;
+  _revokeAllUrls() {
+    this._clearEffectiveBlur();
+    this._clearGlobalImage();
+    this._clearTrackCustomImage();
+    this._clearCurrentCover();
   }
 }
