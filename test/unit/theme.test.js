@@ -64,6 +64,9 @@ test('themeCss emits key dark tokens with important flags', () => {
     assert.ok(css.includes(expected), `missing in CSS: ${expected}`);
   }
   assert.ok(!css.includes('undefined'));
+  // Yandex Music re-declares the same tokens on body.ym-dark-theme / body.ym-light-theme,
+  // so overriding only :root would lose to body's own inherited declarations.
+  assert.match(css, /:root[^{]*\.ym-dark-theme[^{]*\.ym-light-theme[^{]*\{/);
 });
 
 test('light theme switches color-scheme and keeps white ink on its dark accent', () => {
@@ -72,6 +75,13 @@ test('light theme switches color-scheme and keeps white ink on its dark accent',
   assert.ok(css.includes('color-scheme:light'));
   assert.ok(css.includes('--ym-controls-color-primary-on_default-enabled:#ffffff!important'));
   assert.ok(css.includes('--ym-background-color-primary-enabled-basic:#f4f4f8!important'));
+});
+
+test('light theme pins the cover-derived player background to its light panel for contrast', () => {
+  const lightCss = themeCss(resolveThemeColors({ mode: 'preset', presetId: 'light' }));
+  assert.ok(lightCss.includes('*{--player-average-color-background:#ffffff!important;}'));
+  const darkCss = themeCss(resolveThemeColors({ mode: 'preset', presetId: 'midnight' }));
+  assert.ok(!darkCss.includes('--player-average-color-background'));
 });
 
 test('dark accent gets white ink and mixes hover toward white', () => {

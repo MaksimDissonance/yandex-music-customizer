@@ -113,6 +113,10 @@ export function generateSelector(el, doc = el?.ownerDocument ?? globalThis.docum
   if (ownAttr) {
     const candidate = `${tag}${ownAttr}`;
     if (isUnique(doc, candidate, el)) return candidate;
+    // A repeated control such as "Очередь воспроизведения" can still have a short unique
+    // selector when its position among same-tag siblings differs from the other copies.
+    const positional = `${candidate}:nth-of-type(${nthOfType(el)})`;
+    if (isUnique(doc, positional, el)) return positional;
   }
 
   let path = [segment(el)];

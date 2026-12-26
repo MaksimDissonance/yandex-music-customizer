@@ -121,27 +121,38 @@ test('host injects the plugin into isolated Yandex Music and all features surviv
       const app = window.__YMC_APP__;
       app.selectPreset('midnight');
       const css = document.getElementById('ymc-theme')?.textContent ?? '';
-      const token = getComputedStyle(document.documentElement).getPropertyValue('--ym-controls-color-primary-default-enabled').trim();
-      const bg = getComputedStyle(document.documentElement).getPropertyValue('--ym-background-color-primary-enabled-basic').trim();
+      const token = getComputedStyle(document.body).getPropertyValue('--ym-controls-color-primary-default-enabled').trim();
+      const bg = getComputedStyle(document.body).getPropertyValue('--ym-background-color-primary-enabled-basic').trim();
+      const rootToken = getComputedStyle(document.documentElement).getPropertyValue('--ym-controls-color-primary-default-enabled').trim();
       app.setCustomColor('accent', '#00ff88');
       const customCss = document.getElementById('ymc-theme')?.textContent ?? '';
       const mode = app.getViewState().theme.mode;
       app.selectOriginalTheme();
+      const removed = !document.getElementById('ymc-theme');
+      app.selectPreset('light');
+      const bar = document.createElement('div');
+      bar.style.setProperty('--player-average-color-background', 'hsl(60, 9.4%, 20%)');
+      document.body.appendChild(bar);
+      const lightPin = getComputedStyle(bar).getPropertyValue('--player-average-color-background').trim();
+      bar.remove();
+      app.selectOriginalTheme();
       return {
         hasMidnight: css.includes('#0a0f1f'),
         hasAccent: css.includes('#7aa2ff'),
-        token, bg, mode,
+        token, bg, rootToken, mode,
         customApplied: customCss.includes('#00ff88'),
-        removed: !document.getElementById('ymc-theme'),
+        removed, lightPin,
       };
     })()`);
     assert.equal(theme.hasMidnight, true);
     assert.equal(theme.hasAccent, true);
     assert.equal(theme.token.toLowerCase(), '#7aa2ff');
+    assert.equal(theme.rootToken.toLowerCase(), '#7aa2ff');
     assert.equal(theme.bg.toLowerCase(), '#0a0f1f');
     assert.equal(theme.mode, 'custom');
     assert.equal(theme.customApplied, true);
     assert.equal(theme.removed, true);
+    assert.equal(theme.lightPin.toLowerCase(), '#ffffff');
 
     // 3. Background image for fullscreen player + app-wide mode + options
     const background = await page(`(async () => {
@@ -162,16 +173,33 @@ test('host injects the plugin into isolated Yandex Music and all features surviv
 
       app.setBackgroundOption({ showInApp: true });
       const backdrop = document.querySelector('ymc-backdrop');
+      const fakeLayout = document.createElement('div');
+      fakeLayout.className = 'CommonLayout_root___test';
+      fakeLayout.style.cssText = 'position:fixed;inset:0;z-index:-2;background-image:linear-gradient(90deg,#000,#000);';
+      document.body.appendChild(fakeLayout);
+      const layoutGradientCleared = getComputedStyle(fakeLayout).backgroundImage === 'none';
+      fakeLayout.remove();
       const appMode = {
         htmlClass: document.documentElement.classList.contains('ymc-app-bg'),
         backdropDisplay: getComputedStyle(backdrop).display,
         backdropImage: getComputedStyle(backdrop).backgroundImage,
-        basicToken: getComputedStyle(document.documentElement).getPropertyValue('--ym-background-color-primary-enabled-basic').trim(),
+        basicToken: getComputedStyle(document.body).getPropertyValue('--ym-background-color-primary-enabled-basic').trim(),
+        layoutGradientCleared,
       };
       app.setBackgroundOption({ showInApp: false, fit: 'contain', dim: 0.6 });
       const optionsCss = document.getElementById('ymc-bg')?.textContent ?? '';
       const preview = app.ui.getShadowRoot().querySelector('[data-bg-preview]')?.getAttribute('src') ?? null;
+      app.setBackgroundOption({ blur: 10 });
+      let blurCss = '';
+      for (let i = 0; i < 40; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        blurCss = document.getElementById('ymc-bg')?.textContent ?? '';
+        if (blurCss.includes('--ymc-bg-image-blurred:url("blob:')) break;
+      }
+      const blurOk = blurCss.includes('--ymc-bg-image-blurred:url("blob:')
+        && blurCss.includes('--ymc-bg-effective:var(--ymc-bg-image-blurred)');
       return {
+        blurOk,
         ok: result.ok,
         hasImage: state.hasImage,
         meta: state.background.meta,
@@ -197,8 +225,10 @@ test('host injects the plugin into isolated Yandex Music and all features surviv
     assert.equal(background.appMode.backdropDisplay, 'block');
     assert.equal(background.appMode.backdropImage.includes('blob:'), true);
     assert.ok(background.appMode.basicToken.startsWith('rgba('), 'app-wide mode makes basic background translucent');
+    assert.equal(background.appMode.layoutGradientCleared, true, 'Vibe CommonLayout gradient no longer covers the backdrop');
     assert.equal(background.options.contain, true);
     assert.equal(background.options.dim, true);
+    assert.equal(background.blurOk, true, 'blurred canvas variant is generated by real Chromium');
     assert.equal(background.previewEqualsImage, true);
 
     // 4. Picker hides a real DOM button, toggling restores it

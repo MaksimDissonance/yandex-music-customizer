@@ -1,4 +1,4 @@
-import { rgba } from './theme.js';
+import { THEME_TOKEN_SCOPE, isLightColor, rgba } from './theme.js';
 
 export const ALLOWED_BACKGROUND_TYPES = new Set([
   'image/png',
@@ -103,13 +103,27 @@ export async function createBlurredImageBlob(blob, blurPx, deps = {}) {
     ctx.drawImage(bitmap, -pad, -pad, w + pad * 2, h + pad * 2);
     bitmap.close?.();
 
-    const toBlob = (type, quality) => new Promise((resolve) => {
-      try {
-        canvas.toBlob((result) => resolve(result ?? null), type, quality);
-      } catch {
-        resolve(null);
+    const toBlob = async (type, quality) => {
+      // OffscreenCanvas in Chromium exposes convertToBlob (Promise-based) and has no
+      // callback-style toBlob; HTMLCanvasElement has toBlob. Support both.
+      if (typeof canvas.convertToBlob === 'function') {
+        try {
+          return (await canvas.convertToBlob({ type, quality })) ?? null;
+        } catch {
+          return null;
+        }
       }
-    });
+      if (typeof canvas.toBlob === 'function') {
+        return new Promise((resolve) => {
+          try {
+            canvas.toBlob((result) => resolve(result ?? null), type, quality);
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+      return null;
+    };
     return (await toBlob('image/webp', 0.9)) ?? (await toBlob('image/png'));
   } catch {
     return null;
@@ -214,14 +228,27 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
     css += 'ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;'
       + 'background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective);'
       + 'background-size:var(--ymc-bg-size);background-position:center;background-repeat:no-repeat;}'
-      + 'html.ymc-app-bg,html.ymc-app-bg body{background-color:transparent!important;}'
-      + ':root{'
+      + 'html.ymc-app-bg,html.ymc-app-bg body,html.ymc-app-bg .ym-dark-theme,html.ymc-app-bg .ym-light-theme{background-color:transparent!important;}'
+      // The new Vibe home layout draws an opaque generated gradient over the whole window
+      // (CommonLayout_root). It is a solid-color fade for that page only, so remove it while
+      // the app-wide backdrop is active; otherwise the image is hidden on the home page.
+      + 'html.ymc-app-bg [class*="CommonLayout_root"]{background-image:none!important;}'
+      + `${THEME_TOKEN_SCOPE}{`
       + `--ym-background-color-primary-enabled-basic:${safeRgba(baseBg, 0.55, fallbackBg)}!important;`
       + `--ym-background-color-primary-enabled-content:${safeRgba(basePanel, 0.72, fallbackPanel)}!important;`
       + `--ym-background-color-primary-enabled-player:${safeRgba(basePanel, 0.78, fallbackPanel)}!important;`
       + `--ym-background-color-primary-enabled-header:${safeRgba(basePanel, 0.45, fallbackPanel)}!important;`
       + `--ym-background-color-primary-enabled-vibe:linear-gradient(180deg,${safeRgba(baseBg, 0.4, fallbackBg)},${safeRgba(basePanel, 0.6, fallbackPanel)})!important;`
       + '}';
+    let panelIsLight = false;
+    try {
+      panelIsLight = isLightColor(basePanel);
+    } catch {
+      panelIsLight = false;
+    }
+    if (panelIsLight) {
+      css += `*{--player-average-color-background:${safeRgba(basePanel, 0.78, fallbackPanel)}!important;}`;
+    }
   }
 
   if (background.showInPlayer) {

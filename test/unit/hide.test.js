@@ -50,6 +50,19 @@ test('generateSelector disambiguates duplicate buttons without classes and stays
   assert.ok(!s1.includes('p1') && !s2.includes('p2'), 'hashed classes must not leak into selectors');
 });
 
+test('generateSelector prefers a short attribute + nth-of-type when the tag+attribute repeats', () => {
+  const { doc } = makeDom(`
+    <section><button aria-label="Q"></button><button aria-label="Q" id="second"></button></section>
+    <section><button aria-label="Q"></button><span></span></section>
+  `);
+  const target = doc.querySelectorAll('section')[0].querySelectorAll('button')[1];
+  target.removeAttribute('id');
+  const selector = generateSelector(target, doc);
+  assert.equal(selector, 'button[aria-label="Q"]:nth-of-type(2)');
+  assert.equal(doc.querySelectorAll(selector).length, 1);
+  assert.equal(doc.querySelector(selector), target);
+});
+
 test('generateSelector escapes quotes and backslashes in attribute values', () => {
   const { doc } = makeDom('<button aria-label=\'He said "hi" \\ bye\'></button>');
   const button = doc.querySelector('button');

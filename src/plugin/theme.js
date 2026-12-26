@@ -113,6 +113,10 @@ export function resolveThemeColors(theme) {
  * Builds the CSS that overrides Yandex Music design tokens for a custom palette.
  * All declarations use !important because the app declares the same tokens in media queries.
  */
+// Yandex Music declares its tokens on body.ym-dark-theme / body.ym-light-theme as well
+// as on :root, so every override must target those classes too.
+export const THEME_TOKEN_SCOPE = ':root, .ym-dark-theme, .ym-light-theme, html body.ym-dark-theme, html body.ym-light-theme';
+
 export function themeCss(colors) {
   if (!colors) return '';
   const { accent, background, panel, text } = colors;
@@ -215,5 +219,10 @@ export function themeCss(colors) {
   const declarations = Object.entries(vars)
     .map(([name, value]) => `${name}:${value}!important;`)
     .join('');
-  return `:root{${declarations}color-scheme:${light ? 'light' : 'dark'};}html{background-color:${background}!important;}`;
+  // In a light palette the text tokens are dark, while the player bar takes its background
+  // from the inline --player-average-color-background (the track cover color, usually dark).
+  // Pin that variable to the light panel with !important (beats the inline normal declaration)
+  // so controls stay readable. Dark palettes keep the cover-derived player color.
+  const playerPin = light ? `*{--player-average-color-background:${panel}!important;}` : '';
+  return `${THEME_TOKEN_SCOPE}{${declarations}color-scheme:${light ? 'light' : 'dark'};}html{background-color:${background}!important;}${playerPin}`;
 }

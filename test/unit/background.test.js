@@ -87,6 +87,23 @@ test('createBlurredImageBlob bakes blur into a canvas copy and degrades to null 
   assert.equal(failed, null);
 });
 
+test('createBlurredImageBlob supports OffscreenCanvas convertToBlob without callback toBlob', async () => {
+  const ctx = { filter: 'none', drawImage() {} };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    convertToBlob: async ({ type }) => new Blob(['offscreen'], { type }),
+  };
+  const result = await createBlurredImageBlob(new Blob(['x']), 10, {
+    createImageBitmap: async () => ({ width: 100, height: 50 }),
+    createCanvas: () => canvas,
+  });
+  assert.ok(result instanceof Blob);
+  assert.equal(result.type, 'image/webp');
+  assert.equal(ctx.filter, 'blur(10px)');
+});
+
 test('IndexedDB helpers round-trip a background blob', async () => {
   await deleteBackgroundBlob();
   assert.equal(await loadBackgroundBlob(), null);
@@ -137,7 +154,9 @@ test('backgroundCss app-wide mode uses backdrop and translucent tokens', () => {
   assert.ok(css.includes('ymc-backdrop{display:none;}'));
   assert.ok(css.includes('ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;'));
   assert.ok(css.includes('--ymc-bg-size:100% 100%'));
-  assert.ok(css.includes('html.ymc-app-bg,html.ymc-app-bg body{background-color:transparent!important;}'));
+  assert.ok(css.includes('html.ymc-app-bg,html.ymc-app-bg body,html.ymc-app-bg .ym-dark-theme,html.ymc-app-bg .ym-light-theme{background-color:transparent!important;}'));
+  assert.ok(css.includes('.ym-dark-theme, .ym-light-theme'), 'translucent tokens must override the body theme classes');
+  assert.ok(css.includes('html.ymc-app-bg [class*="CommonLayout_root"]{background-image:none!important;}'), 'Vibe home layout gradient must not cover the app-wide backdrop');
   assert.ok(css.includes('--ym-background-color-primary-enabled-basic:rgba(10,15,31,0.55)!important'));
   assert.ok(css.includes('--ym-background-color-primary-enabled-content:rgba(19,28,51,0.72)!important'));
   assert.ok(!css.includes('FullscreenPlayerDesktop_root'));
@@ -148,4 +167,12 @@ test('backgroundCss app-wide mode uses backdrop and translucent tokens', () => {
     prefersLight: true,
   });
   assert.ok(lightSystem.includes('--ym-background-color-primary-enabled-basic:rgba(245,245,245,0.55)!important'));
+
+  const lightTheme = backgroundCss({
+    background: bg({ showInApp: true, showInPlayer: false }),
+    imageUrl: 'blob:a',
+    themeColors: { accent: '#5b4bdb', background: '#f4f4f8', panel: '#ffffff', text: '#17171f' },
+  });
+  assert.ok(lightTheme.includes('*{--player-average-color-background:rgba(255,255,255,0.78)!important;}'), 'light app-wide mode keeps the player bar light and translucent');
+  assert.ok(!css.includes('--player-average-color-background'), 'dark app-wide mode keeps the cover-derived player color');
 });

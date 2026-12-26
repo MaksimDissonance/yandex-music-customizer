@@ -9,6 +9,7 @@ import { buildLaunchArgs } from '../../src/host/processControl.js';
 import { createSessionStore, isProcessAlive } from '../../src/host/session.js';
 import { createLogger } from '../../src/host/log.js';
 import { fetchPageTarget, waitForPageTarget, connectCdp, injectSource } from '../../src/host/cdp.js';
+import { buildVbs } from '../../scripts/install-shortcut.mjs';
 
 function tempDir(prefix = 'ymc-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -251,6 +252,18 @@ test('connectCdp resolves/rejects commands and resolves closed after close', asy
   await client.closed;
   assert.equal(FakeWebSocket.last.closed, true);
   await assert.rejects(() => client.send('Runtime.evaluate', {}), /закрыт|closed/i);
+});
+
+test('buildVbs quotes paths with spaces, quotes and Cyrillic for WSH', () => {
+  const root = 'C:\\Users\\Иван\\Проект "X"';
+  const vbs = buildVbs({
+    nodeExe: 'C:\\Program Files\\nodejs\\node.exe',
+    cliJs: path.join(root, 'src', 'host', 'cli.js'),
+    projectRoot: root,
+  });
+  assert.ok(vbs.includes('Set sh = CreateObject("WScript.Shell")'));
+  assert.ok(vbs.includes('sh.CurrentDirectory = "C:\\Users\\Иван\\Проект ""X"""'));
+  assert.ok(vbs.includes('sh.Run """C:\\Program Files\\nodejs\\node.exe"" ""C:\\Users\\Иван\\Проект """"X""""\\src\\host\\cli.js"" --hidden", 0, False'));
 });
 
 test('injectSource enables Page, registers the new-document script and evaluates it now', async () => {
