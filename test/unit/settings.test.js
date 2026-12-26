@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SETTINGS_KEY,
+  createDefaultSettings,
+  normalizeSettings,
+  loadSettings,
+  saveSettings,
+} from '../../src/plugin/settings.js';
+
+test('defaults match the agreed shape', () => {
+  const d = createDefaultSettings();
+  assert.equal(d.version, 1);
+  assert.equal(d.theme.mode, 'original');
+  assert.equal(d.theme.presetId, 'graphite');
+  assert.deepEqual(d.theme.custom, {
+    accent: '#f5c518',
+    background: '#0b0c0e',
+    panel: '#16181c',
+    text: '#f2f3f5',
+  });
+  assert.deepEqual(d.background, {
+    showInPlayer: true,
+    showInApp: false,
+    fit: 'cover',
+    dim: 0.35,
+    blur: 0,
+    meta: null,
+  });
+  assert.deepEqual(d.hide, { entries: [] });
+  assert.deepEqual(d.ui, { showTrigger: true });
+});
+
+test('normalizeSettings repairs invalid input and clamps numbers', () => {
+  const d = normalizeSettings(null);
+  assert.deepEqual(d, createDefaultSettings());
+
+  const n = normalizeSettings({
+    version: 99,
+    theme: { mode: 'weird', presetId: 'nope', custom: { accent: 'zzz', background: '#123', panel: null, text: '#fff' } },
+    background: { showInApp: 1, showInPlayer: 0, fit: 'weird', dim: 5, blur: 99, meta: 'bad' },
+    ui: { showTrigger: 0 },
+  });
+  assert.equal(n.version, 1);
+  assert.equal(n.theme.mode, 'original');
+  assert.equal(n.theme.presetId, 'graphite');
+  assert.deepEqual(n.theme.custom, {
+    accent: '#f5c518',
+    background: '#112233',
+    panel: '#16181c',
+    text: '#ffffff',
+  });
+  assert.equal(n.background.showInApp, true);
+  assert.equal(n.background.showInPlayer, false);
+  assert.equal(n.background.fit, 'cover');
+  assert.equal(n.background.dim, 0.8);
+  assert.equal(n.background.blur, 20);
+  assert.equal(n.background.meta, null);
+  assert.equal(n.ui.showTrigger, false);
+});
+
+test('background meta is kept only when complete and valid', () => {
+  const meta = { name: 'wall.png', type: 'image/png', size: 1024, width: 1920, height: 1080 };
+  assert.deepEqual(normalizeSettings({ background: { meta } }).background.meta, meta);
+  const badType = normalizeSettings({ background: { meta: { ...meta, type: 'image/svg+xml' } } });
+  assert.equal(badType.background.meta, null);
+  const huge = normalizeSettings({ background: { meta: { ...meta, size: 31 * 1024 * 1024 } } });
+  assert.equal(huge.background.meta, null);
+  const zero = normalizeSettings({ background: { meta: { ...meta, width: 0 } } });
+  assert.equal(zero.background.meta, null);
+});
+
+test('hide entries are sanitized, deduplicated and capped at 200', () => {
+  const raw = [
+    { id: 'a', label: '  Кнопка  ', selector: 'button[aria-label="x"]', enabled: true, createdAt: 5 },
+    { id: 'b', label: 'dup', selector: 'button[aria-label="x"]', enabled: true },
+    { id: '', label: '', selector: 'a[href="#ok"]' },
+    { id: 'bad', label: 'bad', selector: 'button{display:none}' },
+    { id: 'bad2', label: 'bad', selector: 'a<script>' },
+  ];
+  for (let i = 0; i < 250; i += 1) raw.push({ id: `e${i}`, label: `el ${i}`, selector: `button[data-i="${i}"]` });
+  const entries = normalizeSettings({ hide: { entries: raw } }).hide.entries;
+  assert.equal(entries.length, 200);
+  assert.equal(entries[0].selector, 'button[aria-label="x"]');
+  assert.equal(entries[0].label, 'Кнопка');
+  assert.equal(entries[0].createdAt, 5);
+  assert.equal(entries.filter((e) => e.selector === 'button[aria-label="x"]').length, 1);
+  assert.ok(entries.filter((e) => e.selector.includes('<')).length === 0);
+  assert.ok(entries.some((e) => e.selector === 'a[href="#ok"]' && e.label === 'Элемент'));
+  assert.ok(entries[1].id.length > 0);
+  assert.ok(entries[1].label.length <= 80);
+  assert.equal(entries[1].enabled, true);
+  assert.equal(typeof entries.find((e) => e.selector === 'a[href="#ok"]').createdAt, 'number');
+  assert.equal(normalizeSettings({ hide: { entries: [{ id: 'x', label: 'x', selector: 'a', enabled: false }] } }).hide.entries[0].enabled, false);
+});
+
+test('loadSettings survives bad storage and saveSettings reports failures', () => {
+  const good = { getItem: () => JSON.stringify({ theme: { mode: 'preset', presetId: 'emerald' } }), setItem: () => {} };
+  assert.equal(loadSettings(good).theme.presetId, 'emerald');
+
+  const throwsOnGet = { getItem: () => { throw new Error('denied'); }, setItem: () => {} };
+  assert.deepEqual(loadSettings(throwsOnGet), createDefaultSettings());
+
+  const garbage = { getItem: () => '{not json', setItem: () => {} };
+  assert.deepEqual(loadSettings(garbage), createDefaultSettings());
+
+  let stored = null;
+  const store = { getItem: () => stored?.v ?? null, setItem: (k, v) => { stored = { k, v }; } };
+  const s = createDefaultSettings();
+  s.theme.mode = 'preset';
+  s.theme.presetId = 'wine';
+  assert.equal(saveSettings(s, store), true);
+  assert.equal(stored.k, SETTINGS_KEY);
+  assert.deepEqual(loadSettings(store).theme.presetId, 'wine');
+
+  const throwsOnSet = { getItem: () => null, setItem: () => { throw new Error('full'); } };
+  assert.equal(saveSettings(s, throwsOnSet), false);
+});

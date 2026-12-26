@@ -1,0 +1,166 @@
+import { PRESETS, DEFAULT_CUSTOM_COLORS, findPreset, normalizeHex } from './theme.js';
+
+export const SETTINGS_KEY = 'ymc.settings.v1';
+export const SETTINGS_VERSION = 1;
+export const MAX_HIDE_ENTRIES = 200;
+
+const ALLOWED_META_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+]);
+const MAX_META_BYTES = 30 * 1024 * 1024;
+const FITS = new Set(['cover', 'contain', 'stretch']);
+
+export function createDefaultSettings() {
+  return {
+    version: SETTINGS_VERSION,
+    theme: {
+      mode: 'original',
+      presetId: PRESETS[0].id,
+      custom: { ...DEFAULT_CUSTOM_COLORS },
+    },
+    background: {
+      showInPlayer: true,
+      showInApp: false,
+      fit: 'cover',
+      dim: 0.35,
+      blur: 0,
+      meta: null,
+    },
+    hide: { entries: [] },
+    ui: { showTrigger: true },
+  };
+}
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeBool(value, fallback) {
+  if (typeof value === 'boolean') return value;
+  if (value === 0 || value === 1) return value === 1;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return fallback;
+}
+
+function isSafeSelector(value) {
+  if (typeof value !== 'string') return false;
+  const s = value.trim();
+  if (s.length < 1 || s.length > 1500) return false;
+  if (/[{}<]/.test(s)) return false;
+  if (s.toLowerCase().includes('</style')) return false;
+  return true;
+}
+
+function newId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch {
+    // ignore
+  }
+  return `ymc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeMeta(meta) {
+  if (!isObject(meta)) return null;
+  const { name, type, size, width, height } = meta;
+  if (typeof name !== 'string' || name.trim().length === 0 || name.length > 260) return null;
+  if (!ALLOWED_META_TYPES.has(type)) return null;
+  if (!Number.isFinite(size) || size <= 0 || size > MAX_META_BYTES) return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  if (width > 100000 || height > 100000) return null;
+  return { name: name.trim(), type, size, width: Math.round(width), height: Math.round(height) };
+}
+
+function normalizeEntries(rawEntries) {
+  if (!Array.isArray(rawEntries)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of rawEntries) {
+    if (out.length >= MAX_HIDE_ENTRIES) break;
+    if (!isObject(entry) || !isSafeSelector(entry.selector)) continue;
+    const selector = entry.selector.trim();
+    if (seen.has(selector)) continue;
+    seen.add(selector);
+    const label = typeof entry.label === 'string' && entry.label.trim()
+      ? entry.label.trim().slice(0, 80)
+      : 'Элемент';
+    const id = typeof entry.id === 'string' && entry.id.trim()
+      ? entry.id.trim().slice(0, 80)
+      : newId();
+    const enabled = entry.enabled !== false;
+    const createdAt = Number.isFinite(entry.createdAt) && entry.createdAt > 0
+      ? Math.round(entry.createdAt)
+      : Date.now();
+    out.push({ id, label, selector, enabled, createdAt });
+  }
+  return out;
+}
+
+export function normalizeSettings(raw) {
+  const defaults = createDefaultSettings();
+  if (!isObject(raw)) return defaults;
+
+  // Theme
+  const rawTheme = isObject(raw.theme) ? raw.theme : {};
+  const theme = defaults.theme;
+  if (['original', 'preset', 'custom'].includes(rawTheme.mode)) theme.mode = rawTheme.mode;
+  theme.presetId = findPreset(rawTheme.presetId) ? rawTheme.presetId : defaults.theme.presetId;
+  const rawCustom = isObject(rawTheme.custom) ? rawTheme.custom : {};
+  theme.custom = {
+    accent: normalizeHex(rawCustom.accent) ?? defaults.theme.custom.accent,
+    background: normalizeHex(rawCustom.background) ?? defaults.theme.custom.background,
+    panel: normalizeHex(rawCustom.panel) ?? defaults.theme.custom.panel,
+    text: normalizeHex(rawCustom.text) ?? defaults.theme.custom.text,
+  };
+
+  // Background options
+  const rawBg = isObject(raw.background) ? raw.background : {};
+  const bg = defaults.background;
+  bg.showInPlayer = normalizeBool(rawBg.showInPlayer, bg.showInPlayer);
+  bg.showInApp = normalizeBool(rawBg.showInApp, bg.showInApp);
+  if (typeof rawBg.fit === 'string' && FITS.has(rawBg.fit)) bg.fit = rawBg.fit;
+  if (Number.isFinite(rawBg.dim)) bg.dim = clamp(rawBg.dim, 0, 0.8);
+  if (Number.isFinite(rawBg.blur)) bg.blur = Math.round(clamp(rawBg.blur, 0, 20));
+  bg.meta = normalizeMeta(rawBg.meta);
+
+  // Hidden elements
+  const rawHide = isObject(raw.hide) ? raw.hide : {};
+  defaults.hide.entries = normalizeEntries(rawHide.entries);
+
+  // UI
+  const rawUi = isObject(raw.ui) ? raw.ui : {};
+  defaults.ui.showTrigger = normalizeBool(rawUi.showTrigger, defaults.ui.showTrigger);
+
+  defaults.theme = theme;
+  defaults.background = bg;
+  return defaults;
+}
+
+export function loadSettings(storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem(SETTINGS_KEY);
+    if (!raw) return createDefaultSettings();
+    return normalizeSettings(JSON.parse(raw));
+  } catch {
+    return createDefaultSettings();
+  }
+}
+
+export function saveSettings(settings, storage = globalThis.localStorage) {
+  try {
+    storage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
+    return true;
+  } catch {
+    return false;
+  }
+}
