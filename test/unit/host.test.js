@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from '../../src/host/args.js';
 import { findYandexMusic } from '../../src/host/appLocator.js';
-import { buildLaunchArgs } from '../../src/host/processControl.js';
+import { buildLaunchArgs, launchApp } from '../../src/host/processControl.js';
 import { createSessionStore, isProcessAlive } from '../../src/host/session.js';
 import { createLogger } from '../../src/host/log.js';
 import { fetchPageTarget, waitForPageTarget, connectCdp, injectSource } from '../../src/host/cdp.js';
@@ -97,6 +97,30 @@ test('buildLaunchArgs exposes debugging only on localhost and adds profile when 
   ]);
 });
 
+test('launchApp unrefs the GUI process so a stopped host can exit while Music keeps running', () => {
+  let unrefCalls = 0;
+  let captured = null;
+  const fakeChild = { unref() { unrefCalls += 1; } };
+  const result = launchApp(
+    { exePath: 'C:\\Fake\\music.exe', port: 9333, profile: 'C:\\Temp\\p' },
+    {
+      spawnImpl: (exe, args, options) => {
+        captured = { exe, args, options };
+        return fakeChild;
+      },
+    },
+  );
+  assert.equal(result, fakeChild);
+  assert.equal(unrefCalls, 1);
+  assert.equal(captured.exe, 'C:\\Fake\\music.exe');
+  assert.deepEqual(captured.args, [
+    '--remote-debugging-port=9333',
+    '--remote-allow-origins=http://127.0.0.1:9333',
+    '--user-data-dir=C:\\Temp\\p',
+  ]);
+  assert.equal(captured.options.stdio, 'ignore');
+});
+
 test('isProcessAlive handles missing pids, success and EPERM', () => {
   assert.equal(isProcessAlive(0), false);
   assert.equal(isProcessAlive(-5), false);
@@ -154,6 +178,43 @@ test('session store detects active locks, startup grace, stale locks and release
   const deadStore = createSessionStore(dir, { pid: 666, ...dead, now: () => 5_000_000 + 10 });
   assert.equal(await deadStore.isActive(), false);
 
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('session inspect separates ready, starting and stale locks and acquire reports the state', async () => {
+  const dir = tempDir();
+  const writer = createSessionStore(dir, {
+    pid: 111,
+    isAliveImpl: () => true,
+    probeImpl: async () => false,
+    now: () => 1_000_000,
+  });
+  await writer.acquire({ port: 9333, profile: null, exePath: 'x' });
+
+  const make = (deps) => createSessionStore(dir, { isAliveImpl: () => true, probeImpl: async () => false, now: () => 1_000_000, ...deps });
+  const ready = make({ probeImpl: async () => true, now: () => 1_000_000 });
+  const starting = make({ now: () => 1_030_000 });
+  const stale = make({ now: () => 1_060_000 });
+  const dead = make({ isAliveImpl: () => false, now: () => 1_000_001 });
+  assert.equal((await ready.inspect()).state, 'ready');
+  assert.equal((await starting.inspect()).state, 'starting');
+  assert.equal(await starting.isActive(), true);
+  assert.equal((await stale.inspect()).state, 'stale');
+  assert.equal(await stale.isActive(), false);
+  assert.equal((await dead.inspect()).state, 'stale');
+  assert.equal((await createSessionStore(path.join(dir, 'empty')).inspect()).state, 'none');
+
+  const contender = createSessionStore(dir, {
+    pid: 222,
+    isAliveImpl: () => true,
+    probeImpl: async () => false,
+    now: () => 1_001_000,
+  });
+  const attempt = await contender.acquire({ port: 9334, profile: null, exePath: 'x' });
+  assert.equal(attempt.acquired, false);
+  assert.equal(attempt.state, 'starting');
+  assert.equal(attempt.existing.pid, 111);
+  assert.equal(contender.read().pid, 111);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

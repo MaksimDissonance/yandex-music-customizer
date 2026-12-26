@@ -91,6 +91,45 @@ test('color inputs switch to custom mode, validate hex and revert invalid input'
   assert.equal(shadow(app).querySelector('input[data-color="accent"]').value, '#123456');
 });
 
+test('pointer and keyboard events inside the panel do not reach app-level document/window listeners', async () => {
+  const env = createTestEnv();
+  const app = new Customizer(env.deps);
+  await app.init();
+  key(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  const root = shadow(app);
+  const seen = [];
+  const types = ['click', 'dblclick', 'contextmenu', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'wheel', 'keydown', 'keyup', 'keypress', 'input', 'change'];
+  for (const type of types) {
+    env.doc.addEventListener(type, (event) => seen.push(`doc:${type}:${event.target?.tagName}`), false);
+    env.win.addEventListener(type, (event) => seen.push(`win:${type}:${event.target?.tagName}`), false);
+  }
+  const mouse = (type) => new env.win.MouseEvent(type, { bubbles: true, composed: true, cancelable: true });
+  const keyboard = (type, init) => new env.win.KeyboardEvent(type, { bubbles: true, composed: true, cancelable: true, ...init });
+
+  root.querySelector('[data-action="preset"][data-preset="graphite"]').dispatchEvent(mouse('pointerdown'));
+  root.querySelector('[data-action="preset"][data-preset="graphite"]').dispatchEvent(mouse('mousedown'));
+  root.querySelector('[data-action="preset"][data-preset="graphite"]').dispatchEvent(mouse('click'));
+
+  const color = root.querySelector('input[data-color="accent"]');
+  color.dispatchEvent(mouse('pointerdown'));
+  color.dispatchEvent(mouse('mousedown'));
+  color.dispatchEvent(mouse('dblclick'));
+  color.dispatchEvent(mouse('contextmenu'));
+  color.dispatchEvent(mouse('wheel'));
+
+  const hex = root.querySelector('input[data-hex="accent"]');
+  hex.dispatchEvent(keyboard('keydown', { key: ' ', code: 'Space' }));
+  hex.dispatchEvent(keyboard('keyup', { key: ' ', code: 'Space' }));
+  hex.dispatchEvent(keyboard('keypress', { key: '1', code: 'Digit1' }));
+  hex.value = '#112233';
+  hex.dispatchEvent(new env.win.Event('input', { bubbles: true, composed: true }));
+  hex.dispatchEvent(new env.win.Event('change', { bubbles: true, composed: true }));
+  hex.dispatchEvent(mouse('click'));
+
+  assert.equal(app.getViewState().theme.mode, 'custom', 'panel handlers still work');
+  assert.deepEqual(seen, [], 'no panel event may bubble out to document or window');
+});
+
 test('theme persists in storage and is restored on the next init', async () => {
   const env = createTestEnv();
   const app = new Customizer(env.deps);

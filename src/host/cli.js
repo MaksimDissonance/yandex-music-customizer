@@ -13,7 +13,7 @@ import {
 } from './processControl.js';
 import { createSessionStore } from './session.js';
 import { createLogger } from './log.js';
-import { connectCdp, fetchPageTarget, injectSource, waitForPageTarget } from './cdp.js';
+import { connectCdp, injectSource, waitForPageTarget } from './cdp.js';
 import { showMessageBox } from './notify.js';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -62,7 +62,7 @@ async function readPluginSource() {
   return source;
 }
 
-function stopSignals(log) {
+function stopSignals(log, target = process) {
   const controller = new AbortController();
   const onSignal = () => {
     log('Получен сигнал остановки');
@@ -70,13 +70,13 @@ function stopSignals(log) {
   };
   const events = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const event of events) {
-    try { process.once(event, onSignal); } catch { /* unsupported signal */ }
+    try { target.once(event, onSignal); } catch { /* unsupported signal */ }
   }
   return {
     signal: controller.signal,
     cleanup: () => {
       for (const event of events) {
-        try { process.removeListener(event, onSignal); } catch { /* ignore */ }
+        try { target.removeListener(event, onSignal); } catch { /* ignore */ }
       }
     },
   };
@@ -226,6 +226,16 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return code;
   };
 
+  // Injectable seams (used by unit tests for launch/session/signal flows).
+  const findApp = deps.findYandexMusic ?? findYandexMusic;
+  const closeInstances = deps.closeRunningInstances ?? closeRunningInstances;
+  const countInstances = deps.countRunningInstances ?? countRunningInstances;
+  const pickPort = deps.getFreePort ?? getFreePort;
+  const launch = deps.launchApp ?? launchApp;
+  const focus = deps.focusExisting ?? focusExisting;
+  const runSupervise = deps.supervise ?? supervise;
+  const signalTarget = deps.signalTarget ?? process;
+
   if (opts.attach) {
     let source;
     try {
@@ -233,10 +243,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     } catch (error) {
       return fail(error.message, null);
     }
-    const signals = stopSignals(log);
+    const signals = stopSignals(log, signalTarget);
     log(`Подключение к запущенной Яндекс Музыке на CDP-порту ${opts.attach}`);
     try {
-      const result = await supervise({
+      const result = await runSupervise({
         port: opts.attach,
         source,
         log,
@@ -263,25 +273,31 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       const exePath = path.resolve(opts.app);
       exeInfo = { exePath, dir: path.dirname(exePath) };
     } else {
-      exeInfo = findYandexMusic({ env });
+      exeInfo = findApp({ env });
     }
   } catch (error) {
     return fail(error.message, null);
   }
   const { exePath } = exeInfo;
   const profileDir = opts.profile ? path.resolve(opts.profile) : null;
-  const store = deps.sessionStore ?? createSessionStore(stateDir);
+  const makeStore = deps.createSessionStore ?? createSessionStore;
+  const store = deps.sessionStore ?? makeStore(stateDir);
 
-  // A second shortcut click must not restart a working plugin session.
+  // A second shortcut click must not restart a working or still-starting plugin session.
   const existing = store.read();
-  if (existing && await store.isActive(existing)) {
-    log(`Customizer уже запущен (pid ${existing.pid}, CDP-порт ${existing.port}); повторный запуск не нужен`);
-    if (!profileDir && !deps.noFocus) {
-      try { focusExisting({ exePath, profile: null }); } catch (error) { log(`Не удалось сфокусировать окно: ${error.message}`); }
-    }
-    return 0;
-  }
   if (existing) {
+    const status = await store.inspect(existing);
+    if (status.state === 'starting') {
+      log(`Customizer уже запускается (pid ${existing.pid}, CDP-порт ${existing.port}); повторный запуск не нужен`);
+      return 0;
+    }
+    if (status.state === 'ready') {
+      log(`Customizer уже запущен (pid ${existing.pid}, CDP-порт ${existing.port}); повторный запуск не нужен`);
+      if (!profileDir && !deps.noFocus) {
+        try { focus({ exePath, profile: null }); } catch (error) { log(`Не удалось сфокусировать окно: ${error.message}`); }
+      }
+      return 0;
+    }
     store.remove();
     log('Удалён устаревший lock-файл сессии');
   }
@@ -293,29 +309,16 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return fail(error.message, null);
   }
 
-  try {
-    if (opts.noRestart) {
-      const count = await countRunningInstances({ exePath, profileDir });
-      if (count > 0) {
-        return fail('Яндекс Музыка уже запущена. Закрой её и запусти Customizer снова (или убери --no-restart).');
-      }
-    } else {
-      const closed = await closeRunningInstances({ exePath, profileDir, timeoutMs: 3000 });
-      if (closed.matched > 0) {
-        log(`Закрыто процессов Яндекс Музыки: ${closed.matched}; перезапускаем с плагином`);
-      }
-    }
-  } catch (error) {
-    return fail('Не удалось подготовить запуск Яндекс Музыки', error);
-  }
-
   let port;
   try {
-    port = opts.port ?? await getFreePort();
+    port = opts.port ?? await pickPort();
   } catch (error) {
     return fail('Не удалось выбрать локальный порт', error);
   }
 
+  // Acquire the lock atomically BEFORE touching a running Music. Two rapid launches race
+  // only on this exclusive create: the loser exits (or focuses a ready window) and can never
+  // close a process that the winner has just launched.
   let acquired;
   try {
     acquired = await store.acquire({ port, profile: profileDir, exePath });
@@ -323,9 +326,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return fail('Не удалось создать lock-файл сессии', error);
   }
   if (!acquired.acquired) {
-    log(`Другой экземпляр Customizer уже стартует (pid ${acquired.existing.pid}); выходим`);
-    if (!profileDir && !deps.noFocus) {
-      try { focusExisting({ exePath, profile: null }); } catch { /* ignore */ }
+    const existingPid = acquired.existing?.pid ?? '?';
+    if (acquired.state === 'ready') {
+      log(`Другой экземпляр Customizer уже работает (pid ${existingPid}); выходим`);
+      if (!profileDir && !deps.noFocus) {
+        try { focus({ exePath, profile: null }); } catch { /* ignore */ }
+      }
+    } else {
+      log(`Другой экземпляр Customizer уже запускается (pid ${existingPid}); выходим`);
     }
     return 0;
   }
@@ -337,6 +345,24 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     try { store.release(); } catch { /* ignore */ }
   };
 
+  try {
+    if (opts.noRestart) {
+      const count = await countInstances({ exePath, profileDir });
+      if (count > 0) {
+        releaseLock();
+        return fail('Яндекс Музыка уже запущена. Закрой её и запусти Customizer снова (или убери --no-restart).');
+      }
+    } else {
+      const closed = await closeInstances({ exePath, profileDir, timeoutMs: 3000 });
+      if (closed.matched > 0) {
+        log(`Закрыто процессов Яндекс Музыки: ${closed.matched}; перезапускаем с плагином`);
+      }
+    }
+  } catch (error) {
+    releaseLock();
+    return fail('Не удалось подготовить запуск Яндекс Музыки', error);
+  }
+
   log(`Запуск Яндекс Музыки: ${exePath} (CDP-порт ${port}${profileDir ? `, профиль ${profileDir}` : ''})`);
 
   let child;
@@ -344,7 +370,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let childError = null;
   let exitPromise;
   try {
-    child = launchApp({ exePath, port, profile: profileDir });
+    child = launch({ exePath, port, profile: profileDir });
     exitPromise = new Promise((resolve) => {
       child.once('exit', (code, signal) => {
         childExited = true;
@@ -361,9 +387,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return fail('Не удалось запустить Яндекс Музыку', error);
   }
 
-  const signals = stopSignals(log);
+  const signals = stopSignals(log, signalTarget);
   try {
-    const result = await supervise({
+    const result = await runSupervise({
       port,
       source,
       log,
@@ -394,7 +420,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     log(`Ошибка сеанса: ${error.stack || error.message}`);
     if (!childExited) {
       try {
-        await closeRunningInstances({ exePath, profileDir, timeoutMs: 2000 });
+        await closeInstances({ exePath, profileDir, timeoutMs: 2000 });
       } catch (closeError) {
         log(`Не удалось закрыть процесс после ошибки: ${closeError.message}`);
       }
@@ -425,5 +451,3 @@ if (invokedDirectly) {
       process.exitCode = 1;
     });
 }
-
-void fetchPageTarget;

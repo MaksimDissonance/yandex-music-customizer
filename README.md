@@ -90,7 +90,7 @@ npm run uninstall-shortcut
 ## Отладка и тесты
 
 ```powershell
-npm test                 # юнит-тесты (jsdom + fake-indexeddb), 58 тестов
+npm test                 # юнит-тесты (jsdom + fake-indexeddb), 67 тестов
 npm run test:integration # сквозной тест на изолированном временном профиле Яндекс Музыки
 ```
 

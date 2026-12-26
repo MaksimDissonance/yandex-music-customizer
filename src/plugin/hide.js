@@ -43,6 +43,14 @@ function escapeAttr(value) {
     .replace(/\f/g, '\\c ');
 }
 
+// Characters that isValidSelector / normalizeSettings reject. A label like `Like {this}`
+// must not end up in an attribute selector: the picker would report success while the
+// rule was silently dropped. Such attributes are skipped and the element gets a
+// structural selector instead (escape mechanisms differ between selector engines).
+function hasUnsafeAttrChars(value) {
+  return /[{}<\u0000-\u001f\u007f]/.test(String(value));
+}
+
 function tagOf(el) {
   const tag = String(el.tagName || '').toLowerCase();
   return SAFE_TAG.test(tag) ? tag : null;
@@ -51,7 +59,9 @@ function tagOf(el) {
 function attrPart(el) {
   for (const attr of STABLE_ATTRS) {
     const value = el.getAttribute?.(attr);
-    if (typeof value === 'string' && value.trim()) return `[${attr}="${escapeAttr(value)}"]`;
+    if (typeof value === 'string' && value.trim() && !hasUnsafeAttrChars(value)) {
+      return `[${attr}="${escapeAttr(value)}"]`;
+    }
   }
   return '';
 }
@@ -89,10 +99,11 @@ function ownStableSelector(el, doc) {
   return null;
 }
 
+// Structural segments deliberately use only the tag and :nth-of-type: this always parses
+// and stays unique regardless of attribute contents or selector-engine escape support.
 function segment(el) {
   const tag = tagOf(el) ?? '*';
-  const attr = attrPart(el);
-  return `${tag}${attr}:nth-of-type(${nthOfType(el)})`;
+  return `${tag}:nth-of-type(${nthOfType(el)})`;
 }
 
 /**
@@ -132,8 +143,10 @@ export function generateSelector(el, doc = el?.ownerDocument ?? globalThis.docum
   }
 
   const bodyPath = `body > ${path.join(' > ')}`;
-  if (isUnique(doc, bodyPath, el)) return bodyPath;
-  return `html > ${bodyPath}`;
+  for (const candidate of [bodyPath, `html > ${bodyPath}`]) {
+    if (isValidSelector(candidate, doc) && isUnique(doc, candidate, el)) return candidate;
+  }
+  throw new Error('Не удалось построить уникальный CSS-селектор для выбранного элемента.');
 }
 
 export function isValidSelector(selector, doc = globalThis.document) {

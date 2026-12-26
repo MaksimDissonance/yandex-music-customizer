@@ -71,6 +71,21 @@ test('generateSelector escapes quotes and backslashes in attribute values', () =
   assert.equal(doc.querySelector(selector), button);
 });
 
+test('generateSelector keeps braces and angle brackets out of selectors and stays valid', () => {
+  const { doc } = makeDom('<button aria-label=\'Like {this} <now> & "more"\'></button><button title="a{b}c"></button>');
+  const [first, second] = doc.querySelectorAll('button');
+  const s1 = generateSelector(first, doc);
+  const s2 = generateSelector(second, doc);
+  assert.ok(!/[{}<]/.test(s1), `selector must not contain raw hostile characters: ${s1}`);
+  assert.ok(!/[{}<]/.test(s2));
+  assert.equal(isValidSelector(s1, doc), true);
+  assert.equal(isValidSelector(s2, doc), true);
+  assert.equal(doc.querySelector(s1), first);
+  assert.equal(doc.querySelector(s2), second);
+  assert.equal(hiddenCss([{ selector: s1, enabled: true }], doc), `${s1}{display:none!important;}`);
+  assert.equal(hiddenCss([{ selector: s2, enabled: true }], doc), `${s2}{display:none!important;}`);
+});
+
 test('generateSelector handles ids, colons and elements without attributes', () => {
   const { doc } = makeDom('<button id="play-btn">Play</button><div><section><div><span></span></div></section></div>');
   assert.equal(generateSelector(doc.getElementById('play-btn'), doc), '#play-btn');

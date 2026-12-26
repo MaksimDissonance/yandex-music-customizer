@@ -414,6 +414,22 @@ export function createUi(app) {
   listen(shadow, 'dragleave', handleDragLeave);
   listen(shadow, 'drop', handleDrop);
 
+  // Keep every panel interaction inside Customizer. Events inside the shadow root are
+  // retargeted to <ymc-customizer> when they cross into the page, so the app's global
+  // document/window listeners cannot recognize them as form fields; without this barrier
+  // Space/arrows/typing in the panel can trigger playback hotkeys. App-level capture
+  // listeners (our Ctrl+Shift+Y / Esc handler in app.js) still run before the shadow root.
+  const ISOLATED_EVENTS = [
+    'click', 'dblclick', 'contextmenu', 'pointerdown', 'pointerup', 'pointermove',
+    'pointerover', 'pointerout', 'pointercancel', 'mousedown', 'mouseup', 'mousemove',
+    'wheel', 'keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'change', 'submit',
+    'focusin', 'focusout', 'dragstart', 'dragenter', 'dragover', 'dragleave', 'drop',
+    'touchstart', 'touchend', 'touchmove', 'touchcancel',
+  ];
+  for (const type of ISOLATED_EVENTS) {
+    listen(shadow, type, (event) => event.stopPropagation());
+  }
+
   function destroy() {
     for (const off of cleanups.splice(0)) off();
     host.remove();

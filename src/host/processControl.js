@@ -111,17 +111,24 @@ export async function countRunningInstances({ exePath, profileDir = null }) {
   return Number((/count=(\d+)/.exec(output) ?? [])[1] ?? 0);
 }
 
-export function launchApp({ exePath, port, profile = null }) {
-  return spawn(exePath, buildLaunchArgs({ port, profile }), {
+export function launchApp({ exePath, port, profile = null }, { spawnImpl = spawn } = {}) {
+  const child = spawnImpl(exePath, buildLaunchArgs({ port, profile }), {
     stdio: 'ignore',
     detached: false,
     windowsHide: false,
   });
+  // The GUI process must not keep the Node event loop alive on its own: while the plugin
+  // session is active the CDP WebSocket/timers hold the loop, and after SIGINT (or a failed
+  // startup) the host has to be able to exit even though Yandex Music keeps running.
+  child.unref();
+  return child;
 }
 
 export function focusExisting({ exePath, profile = null }) {
   const args = profile ? [`--user-data-dir=${profile}`] : [];
   const child = spawn(exePath, args, { stdio: 'ignore', detached: true, windowsHide: false });
+  // A failed focus spawn must not crash the host with an unhandled 'error' event.
+  child.once('error', () => {});
   child.unref();
   return child;
 }

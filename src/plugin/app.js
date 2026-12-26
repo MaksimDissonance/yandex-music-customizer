@@ -16,7 +16,7 @@ import {
   saveBackgroundBlob,
   validateBackgroundFile,
 } from './background.js';
-import { generateSelector, hiddenCss, inferLabel, startPicker } from './hide.js';
+import { generateSelector, hiddenCss, inferLabel, isValidSelector, startPicker } from './hide.js';
 import { createUi } from './ui.js';
 
 const TABS = new Set(['theme', 'background', 'buttons']);
@@ -317,20 +317,40 @@ export class Customizer {
   async _loadBackgroundFromStorage() {
     const meta = this.settings.background.meta;
     if (!meta) return;
+
+    let blob;
     try {
-      const blob = await loadBackgroundBlob(this.idb);
-      if (!blob) {
-        this.settings.background.meta = null;
-        this._save();
-        return;
-      }
+      blob = await loadBackgroundBlob(this.idb);
+    } catch {
+      // A transient IndexedDB failure (blocked open, aborted transaction, profile locked)
+      // must not erase the saved background reference: keep meta so the next launch retries.
+      // The blob stays in IndexedDB; only its preview is unavailable in this session.
+      this.message = {
+        type: 'error',
+        text: 'Не удалось загрузить фон из профиля. Он останется сохранённым и появится после перезапуска приложения.',
+      };
+      return;
+    }
+
+    if (!blob) {
+      // The record genuinely has no blob (e.g. IndexedDB was cleared manually): drop the stale meta.
+      this.settings.background.meta = null;
+      this._save();
+      return;
+    }
+
+    try {
       this.imageBlob = blob;
       this.imageUrl = this.createObjectURL(blob);
       this._applyBackground();
       if (this.settings.background.blur > 0) await this._refreshBlur();
     } catch {
-      this.settings.background.meta = null;
-      this._save();
+      this.imageBlob = null;
+      this.imageUrl = null;
+      this.message = {
+        type: 'error',
+        text: 'Не удалось показать фон из профиля. Он останется сохранённым и появится после перезапуска приложения.',
+      };
     }
   }
 
@@ -467,6 +487,9 @@ export class Customizer {
     this.pickerStop = null;
     try {
       const selector = generateSelector(el, this.doc);
+      if (!isValidSelector(selector, this.doc)) {
+        throw new Error('Построенный CSS-селектор не прошёл проверку.');
+      }
       const label = inferLabel(el);
       const entries = this.settings.hide.entries;
       const existing = entries.find((item) => item.selector === selector);

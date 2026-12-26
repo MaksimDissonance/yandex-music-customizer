@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Customizer } from '../../src/plugin/app.js';
 import { deleteBackgroundBlob, loadBackgroundBlob } from '../../src/plugin/background.js';
+import { hiddenCss, isValidSelector } from '../../src/plugin/hide.js';
 import {
   MemoryStorage,
   createTestEnv,
@@ -117,6 +118,33 @@ test('picking ignores the plugin host, backdrop and oversized containers', async
   pressKey(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
   assert.equal(app.getViewState().picking, false);
   assert.equal(app.getViewState().panelOpen, true);
+});
+
+test('picker hides an element whose accessible name contains CSS-hostile braces and angle brackets', async () => {
+  const html = '<div id="app"><button aria-label="Like {this} <now>">x</button></div>';
+  const storage = new MemoryStorage();
+  const env = createTestEnv({ html, storage });
+  const app = new Customizer(env.deps);
+  await app.init();
+  app.startPicking();
+  click(env.win, env.doc.querySelector('button'));
+
+  const state = app.getViewState();
+  assert.equal(state.entries.length, 1);
+  assert.equal(state.entries[0].label, 'Like {this} <now>');
+  const selector = state.entries[0].selector;
+  assert.equal(isValidSelector(selector, env.doc), true);
+  assert.equal(env.doc.querySelector(selector), env.doc.querySelector('button'));
+  assert.equal(hiddenCss(state.entries, env.doc), `${selector}{display:none!important;}`);
+  const style = env.doc.getElementById('ymc-hidden');
+  assert.ok(style, 'hidden style is actually created, not silently skipped');
+  assert.equal(style.textContent, `${selector}{display:none!important;}`);
+
+  const env2 = createTestEnv({ html, storage });
+  const app2 = new Customizer(env2.deps);
+  await app2.init();
+  assert.equal(app2.getViewState().entries.length, 1);
+  assert.ok(env2.doc.getElementById('ymc-hidden'));
 });
 
 test('hidden entries persist and are re-applied on the next init', async () => {

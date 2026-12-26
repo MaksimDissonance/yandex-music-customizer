@@ -22,6 +22,8 @@ export async function probePort(port, { fetchImpl = fetch, timeoutMs = 1500 } = 
   }
 }
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function createSessionStore(stateDir, deps = {}) {
   const {
     pid = process.pid,
@@ -29,6 +31,7 @@ export function createSessionStore(stateDir, deps = {}) {
     probeImpl = probePort,
     startupGraceMs = 60000,
     now = () => Date.now(),
+    lockRetryDelayMs = 25,
   } = deps;
   const lockPath = path.join(stateDir, 'session.json');
 
@@ -42,25 +45,38 @@ export function createSessionStore(stateDir, deps = {}) {
     }
   }
 
-  async function isActive(record = read()) {
-    if (!record) return false;
-    if (!isAliveImpl(record.pid)) return false;
+  /**
+   * Classifies the lock without modifying it:
+   * - none: no lock file
+   * - ready: owning host is alive and its CDP port answers (safe to focus the window)
+   * - starting: owning host is alive, port is not up yet, lock is within the startup grace
+   *   window (a second launcher must just exit; launching Music without the debug port here
+   *   would steal the single-instance lock and break the first host)
+   * - stale: owner is dead, or the port never came up within the grace window
+   */
+  async function inspect(record = read()) {
+    if (!record) return { state: 'none', record: null };
+    if (!isAliveImpl(record.pid)) return { state: 'stale', record };
+    let portReady = false;
     if (Number.isInteger(record.port) && record.port > 0) {
       try {
-        if (await probeImpl(record.port)) return true;
+        portReady = Boolean(await probeImpl(record.port));
       } catch {
-        // fall through to the startup grace check
+        portReady = false;
       }
     }
+    if (portReady) return { state: 'ready', record };
     const age = now() - (Number(record.startedAt) || 0);
-    return age >= 0 && age < startupGraceMs;
+    if (age >= 0 && age < startupGraceMs) return { state: 'starting', record };
+    return { state: 'stale', record };
+  }
+
+  async function isActive(record = read()) {
+    const { state } = await inspect(record);
+    return state === 'ready' || state === 'starting';
   }
 
   async function acquire({ port, profile = null, exePath = null }) {
-    const existing = read();
-    if (existing && existing.pid !== pid && await isActive(existing)) {
-      return { acquired: false, existing };
-    }
     fs.mkdirSync(stateDir, { recursive: true });
     const record = {
       pid,
@@ -69,10 +85,51 @@ export function createSessionStore(stateDir, deps = {}) {
       exePath: exePath ?? null,
       startedAt: now(),
     };
-    const tmp = `${lockPath}.${pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(record, null, 2), 'utf8');
-    fs.renameSync(tmp, lockPath);
-    return { acquired: true, record, replaced: existing ?? null };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      let fd;
+      try {
+        // Exclusive create is the atomic part: only one host can win this call.
+        fd = fs.openSync(lockPath, 'wx');
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+
+        let existing = read();
+        if (!existing) {
+          // Another host may be between exclusive open and write, or the file is corrupt.
+          await delay(lockRetryDelayMs);
+          existing = read();
+          if (!existing) {
+            remove();
+            continue;
+          }
+        }
+        if (existing.pid === pid) {
+          remove();
+          continue;
+        }
+        const status = await inspect(existing);
+        if (status.state === 'ready' || status.state === 'starting') {
+          return { acquired: false, existing, state: status.state };
+        }
+        // Stale lock: remove it only if it still holds the record we inspected.
+        const current = read();
+        if (current && current.pid === existing.pid && current.startedAt === existing.startedAt) {
+          remove();
+        }
+        continue;
+      }
+
+      try {
+        fs.writeFileSync(fd, JSON.stringify(record, null, 2), 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { acquired: true, record };
+    }
+
+    const existing = read();
+    return { acquired: false, existing, state: existing ? 'starting' : 'busy' };
   }
 
   function release() {
@@ -95,5 +152,5 @@ export function createSessionStore(stateDir, deps = {}) {
     }
   }
 
-  return { lockPath, read, isActive, acquire, release, remove };
+  return { lockPath, read, inspect, isActive, acquire, release, remove };
 }

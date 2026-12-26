@@ -191,6 +191,40 @@ test('blur range triggers the blur factory, swaps to the blurred URL and reverts
   assert.ok(env.revoked.includes('blob:test-3'));
 });
 
+test('transient IndexedDB load failure keeps saved background metadata and shows a non-fatal error', async () => {
+  const saved = { name: 'saved.png', type: 'image/png', size: 10, width: 100, height: 50 };
+  const storage = new MemoryStorage({
+    'ymc.settings.v1': JSON.stringify({ background: { showInApp: true, fit: 'cover', dim: 0.5, blur: 0, meta: saved } }),
+  });
+  const env = createTestEnv({ storage });
+  let openCalls = 0;
+  const failingIdb = {
+    open() {
+      openCalls += 1;
+      const request = {};
+      queueMicrotask(() => {
+        request.error = new Error('IDB temporarily blocked');
+        request.onerror?.();
+      });
+      return request;
+    },
+  };
+  const app = new Customizer({ ...env.deps, idb: failingIdb });
+  await app.init();
+
+  const state = app.getViewState();
+  assert.equal(openCalls, 1);
+  assert.equal(state.hasImage, false);
+  assert.deepEqual(state.background.meta, saved, 'metadata must survive a transient read failure');
+  assert.deepEqual(JSON.parse(storage.getItem('ymc.settings.v1')).background.meta, saved, 'storage must not forget the background');
+  assert.equal(env.doc.getElementById('ymc-bg'), null);
+  const notice = shadowOf(app).querySelector('[data-notice]');
+  assert.ok(notice && /не удалось загрузить фон/i.test(notice.textContent), 'a clear non-fatal error is shown');
+
+  app.selectPreset('midnight');
+  assert.ok(env.doc.getElementById('ymc-theme').textContent.includes('#0a0f1f'), 'theme still works after the background load failure');
+});
+
 test('background and options are restored from storage and IndexedDB on the next init', async () => {
   await deleteBackgroundBlob();
   const storage = new MemoryStorage();
