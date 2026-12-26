@@ -88,6 +88,29 @@ export async function closeRunningInstances({ exePath, profileDir = null, timeou
   return { matched, remaining };
 }
 
+function buildCountScript({ exePath, profileDir }) {
+  const profilePart = profileDir
+    ? `$profileDir = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(profileDir)}'))`
+    : "$profileDir = ''";
+  return `
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'SilentlyContinue'
+$exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(exePath)}'))
+${profilePart}
+$items = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $exe) })
+if ($profileDir) {
+  $items = @($items | Where-Object { $_.CommandLine -and ($_.CommandLine.IndexOf($profileDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
+}
+Write-Output ("count=" + $items.Count)
+`;
+}
+
+export async function countRunningInstances({ exePath, profileDir = null }) {
+  const output = await runPowerShell(buildCountScript({ exePath, profileDir }), { timeoutMs: 12000 });
+  return Number((/count=(\d+)/.exec(output) ?? [])[1] ?? 0);
+}
+
 export function launchApp({ exePath, port, profile = null }) {
   return spawn(exePath, buildLaunchArgs({ port, profile }), {
     stdio: 'ignore',
