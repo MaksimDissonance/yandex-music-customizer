@@ -6,7 +6,7 @@ import {
   resolveThemeColors,
   themeCss,
 } from './theme.js';
-import { createDefaultSettings, loadSettings, saveSettings } from './settings.js';
+import { MAX_HIDE_ENTRIES, createDefaultSettings, loadSettings, saveSettings } from './settings.js';
 import {
   backgroundCss,
   createBlurredImageBlob,
@@ -60,6 +60,7 @@ export class Customizer {
     this._ensureBackdrop();
     this._applyTheme();
     await this._loadBackgroundFromStorage();
+    this._applyHidden();
     this.ui = createUi(this);
     this.ui.render();
     this.doc.addEventListener('keydown', this._onKeyDown, true);
@@ -177,9 +178,24 @@ export class Customizer {
     this.ui?.render();
   }
 
-  resetAll() {
+  async resetAll() {
+    this.blurToken += 1;
+    this.pickerStop?.();
+    this.pickerStop = null;
+    this._revokeUrls();
+    this.imageBlob = null;
     this.settings = createDefaultSettings();
+    this.uiState.picking = false;
+    this.uiState.activeTab = 'theme';
     this.message = null;
+    try {
+      await deleteBackgroundBlob(this.idb);
+    } catch {
+      // There may be no stored blob or IndexedDB may be unavailable; reset still proceeds.
+    }
+    this._applyTheme();
+    this._applyHidden();
+    this._save();
     this.ui?.render();
   }
 
@@ -362,29 +378,136 @@ export class Customizer {
     }
   }
 
-  // ---------- Hidden buttons (extended below) ----------
+  // ---------- Hidden buttons ----------
 
   startPicking() {
-    // extended below
+    if (this.uiState.picking) return;
+    this.message = null;
+    this.uiState.picking = true;
+    this.uiState.panelOpen = false;
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+    this.pickerStop = startPicker({
+      doc: this.doc,
+      win: this.win,
+      ignore: (el) => this._isOwnElement(el),
+      onHover: (el) => this._handlePickerHover(el),
+      onPick: (el) => this._finishPick(el),
+      onCancel: () => this.cancelPicking(),
+    });
   }
 
   cancelPicking() {
-    this.pickerStop?.();
+    const stop = this.pickerStop;
     this.pickerStop = null;
+    stop?.();
+    if (!this.uiState.picking && this.uiState.panelOpen) return;
     this.uiState.picking = false;
+    this.uiState.panelOpen = true;
+    this.uiState.activeTab = 'buttons';
     this.ui?.setPickerHighlight(null);
+    this.ui?.render();
   }
 
   toggleEntry(id) {
-    void id;
+    const entry = this.settings.hide.entries.find((item) => item.id === id);
+    if (!entry) return;
+    entry.enabled = !entry.enabled;
+    this.message = null;
+    this._applyHidden();
+    this._save();
+    this.ui?.render();
   }
 
   removeEntry(id) {
-    void id;
+    const before = this.settings.hide.entries.length;
+    this.settings.hide.entries = this.settings.hide.entries.filter((item) => item.id !== id);
+    if (this.settings.hide.entries.length === before) return;
+    this.message = null;
+    this._applyHidden();
+    this._save();
+    this.ui?.render();
   }
 
   clearEntries() {
-    // extended below
+    if (!this.settings.hide.entries.length) return;
+    this.settings.hide.entries = [];
+    this.message = null;
+    this._applyHidden();
+    this._save();
+    this.ui?.render();
+  }
+
+  _isOwnElement(el) {
+    if (!el) return true;
+    if (el === this.hostElement || el === this.backdrop) return true;
+    try {
+      if (this.hostElement?.contains(el)) return true;
+      if (el.closest?.('ymc-customizer, ymc-backdrop')) return true;
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  _handlePickerHover(el) {
+    if (!el) {
+      this.ui?.setPickerHighlight(null);
+      return;
+    }
+    try {
+      const rect = el.getBoundingClientRect();
+      this.ui?.setPickerHighlight({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+    } catch {
+      this.ui?.setPickerHighlight(null);
+    }
+  }
+
+  _finishPick(el) {
+    this.pickerStop = null;
+    try {
+      const selector = generateSelector(el, this.doc);
+      const label = inferLabel(el);
+      const entries = this.settings.hide.entries;
+      const existing = entries.find((item) => item.selector === selector);
+      if (existing) {
+        existing.enabled = true;
+        this.message = { type: 'success', text: `Элемент снова скрыт: ${label}` };
+      } else if (entries.length >= MAX_HIDE_ENTRIES) {
+        this.message = { type: 'error', text: `Достигнут лимит скрытых элементов (${MAX_HIDE_ENTRIES}). Удали что-нибудь из списка.` };
+      } else {
+        entries.push({
+          id: this._newId(),
+          label,
+          selector,
+          enabled: true,
+          createdAt: Date.now(),
+        });
+        this.message = { type: 'success', text: `Кнопка скрыта: ${label}` };
+      }
+      this.uiState.picking = false;
+      this.uiState.panelOpen = true;
+      this.uiState.activeTab = 'buttons';
+      this._applyHidden();
+      this._save();
+    } catch (error) {
+      this.uiState.picking = false;
+      this.uiState.panelOpen = true;
+      this.uiState.activeTab = 'buttons';
+      this.message = { type: 'error', text: 'Не удалось скрыть этот элемент. Попробуй выбрать другой.' };
+      console.error('[YMC] pick failed', error);
+    }
+    this.ui?.setPickerHighlight(null);
+    this.ui?.render();
+  }
+
+  _newId() {
+    try {
+      if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+    } catch {
+      // ignore
+    }
+    return `ymc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 
   // ---------- Internal ----------
@@ -445,7 +568,18 @@ export class Customizer {
   }
 
   _applyHidden() {
-    // extended below
+    const css = hiddenCss(this.settings.hide.entries, this.doc);
+    let style = this.doc.getElementById('ymc-hidden');
+    if (!css) {
+      style?.remove();
+      return;
+    }
+    if (!style) {
+      style = this.doc.createElement('style');
+      style.id = 'ymc-hidden';
+      this.doc.head.appendChild(style);
+    }
+    style.textContent = css;
   }
 
   _handleKeyDown(event) {
@@ -490,8 +624,3 @@ export class Customizer {
     this.blurredBlob = null;
   }
 }
-
-void generateSelector;
-void hiddenCss;
-void inferLabel;
-void startPicker;
