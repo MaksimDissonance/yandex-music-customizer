@@ -91,8 +91,9 @@ function isValidRuleSelector(selector, doc) {
 export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.document) {
   if (!Array.isArray(surfaces)) return '';
   const rules = [];
+  const vibeRules = [];
   const keyframes = new Map();
-  let hideVibeCanvas = false;
+  let hasVibeColumn = false;
   for (const surface of surfaces) {
     if (!surface || surface.enabled === false) continue;
     const selector = String(surface.selector ?? '').trim();
@@ -126,22 +127,34 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
       keyframes.set(decor.animationName, decorKeyframesCss(decor));
       decl += `animation:${decor.animationName} 20s ease-in-out infinite alternate!important;`;
     }
+    rules.push(`:root:root:root ${selector}{${decl}}`);
 
-    let selectors = [selector];
-    if (selector.includes('Content_main')) {
-      // The Vibe home layout wraps <main> in a wider column (Content_root_newVibe); painting
-      // the wrapper too makes the gradient cover the full main area right up to the edges.
-      selectors = [...selectors, '[class*="Content_root_newVibe"]'];
-      hideVibeCanvas = true;
+    if (/Content_main|VibePage_root|MainPage_vibeWidgetContainer/.test(selector)) {
+      // On the Vibe home layout the main column starts below a 20px top strip and the
+      // Vibe animation canvas sits above its parent's background. Painting a ::before on
+      // the column wrapper (extended up to the window edge) gives one continuous background
+      // that covers the top strip too; the real elements are made transparent below.
+      hasVibeColumn = true;
+      let pseudoDecl = `${decor.decl}border-radius:0!important;`;
+      if (decor.animated) pseudoDecl += `animation:${decor.animationName} 20s ease-in-out infinite alternate!important;`;
+      vibeRules.push(':root:root:root [class*="Content_root_newVibe"]::before{content:"";position:absolute;left:0;right:0;'
+        + 'top:calc(-1 * var(--ymc-vibe-top, 20px));bottom:0;z-index:0;pointer-events:none;'
+        + `${pseudoDecl}}`);
     }
-    if (/VibePage_root|MainPage_vibeWidgetContainer/.test(selector)) hideVibeCanvas = true;
-    rules.push(`${selectors.map((item) => `:root:root:root ${item}`).join(',')}{${decl}}`);
   }
   if (!rules.length) return '';
   let css = rules.join('\n');
-  if (hideVibeCanvas) {
-    // The animated Vibe canvas sits above its parent's background, so a custom "Моя волна" /
-    // "Основная область" fill would otherwise stay hidden under it.
+  if (hasVibeColumn) {
+    css += '\n:root:root:root [class*="Content_root_newVibe"]{position:relative!important;overflow:visible!important;}';
+    css += `\n${vibeRules.join('\n')}`;
+    // Remove the Vibe layout's own orange gradient and keep the real column elements
+    // transparent on Vibe home so the wrapper ::before is what the user sees.
+    css += '\n:root:root:root:has(main[class*="Content_main_newVibe"]) [class*="DefaultLayout_rootNewVibe"]{background-image:none!important;}';
+    css += '\n:root:root:root:has(main[class*="Content_main_newVibe"]) [class*="Content_main_newVibe"],'
+      + ':root:root:root:has(main[class*="Content_main_newVibe"]) [class*="Content_root_newVibe"],'
+      + ':root:root:root:has(main[class*="Content_main_newVibe"]) [class*="VibePage_root"],'
+      + ':root:root:root:has(main[class*="Content_main_newVibe"]) [class*="MainPage_vibeWidgetContainer"]'
+      + '{background-image:none!important;background-color:transparent!important;animation:none!important;border-radius:0!important;}';
     css += '\n:root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}';
   }
   if (keyframes.size) css += `\n${[...keyframes.values()].join('\n')}`;

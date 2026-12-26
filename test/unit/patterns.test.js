@@ -247,10 +247,18 @@ test('surfacesCss renders gradient + pattern + grain surfaces and scopes gradien
   assert.ok(animated.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.match(animated, /animation:ymc-grad-[a-z0-9]+ 20s ease-in-out infinite alternate!important;/);
   assert.match(animated, /@keyframes ymc-grad-[a-z0-9]+\{0%\{background-position:0% 50%,0% 50%,0% 50%,0% 50%\}/);
-  assert.ok(animated.includes(':root:root:root main[class*="Content_main"],:root:root:root [class*="Content_root_newVibe"]{'), 'the main-area surface also paints the wider Vibe wrapper so its right edge is covered');
+  assert.ok(animated.includes(':root:root:root main[class*="Content_main"]{'), 'the main card rule stays for regular pages');
+  assert.ok(animated.includes(':root:root:root [class*="Content_root_newVibe"]::before{content:"";position:absolute;left:0;right:0;top:calc(-1 * var(--ymc-vibe-top, 20px));bottom:0;z-index:0;pointer-events:none;'));
+  assert.ok(animated.includes(':root:root:root [class*="Content_root_newVibe"]::before{'), 'Vibe home paints the full column including the top strip');
+  assert.ok(animated.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
   assert.ok(animated.includes(':root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}'), 'the Vibe canvas must not cover the custom fill');
+  assert.ok(animated.includes(':root:root:root [class*="Content_root_newVibe"]{position:relative!important;overflow:visible!important;}'));
+  assert.ok(animated.includes('[class*="DefaultLayout_rootNewVibe"]{background-image:none!important;}'));
   assert.ok(animated.includes('border-radius:0px!important;'), 'radius 0 squares the corners');
   assert.ok(!animated.includes('prefers-reduced-motion'));
+
+  // The Vibe-cover rule is emitted twice: base card rule + the wrapper ::before rule.
+  assert.equal((animated.match(/animation:ymc-grad-/g) ?? []).length, 2);
 
   const image = surfacesCss([surface({ color: '#112233', strength: 0.5, fit: 'contain', radius: 12 })], new Map([['s1', { url: 'blob:orig' }]]));
   assert.ok(image.includes('background-size:100% 100%,contain!important;'));
@@ -261,6 +269,36 @@ test('surfacesCss renders gradient + pattern + grain surfaces and scopes gradien
   assert.ok(!nonContent.includes('Content_root_newVibe'));
   assert.ok(!nonContent.includes('VibeWidgetAnimation_root'));
   assert.ok(nonContent.includes('background-size:200% 200%,200% 200%,200% 200%,200% 200%!important;'));
+});
+
+test('Content surface keeps the Vibe top strip covered and tracks the column top offset', async () => {
+  const env = createTestEnv({
+    html: '<main class="Content_main__abc Content_main_newVibe__x"><span id="inner">Текст</span></main><div class="Content_root__a Content_root_newVibe__b"></div><aside class="Navbar_root__x"></aside>',
+  });
+  const wrap = env.doc.querySelector('[class*="Content_root_newVibe"]');
+  let top = 20;
+  wrap.getBoundingClientRect = () => ({ left: 224, top, width: 1056, height: 780, right: 1280, bottom: top + 780 });
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+
+  const surface = app.addSurfacePreset('content');
+  let css = env.doc.getElementById('ymc-surfaces').textContent;
+  assert.ok(css.includes('::before{content:"";position:absolute;left:0;right:0;top:calc(-1 * var(--ymc-vibe-top, 20px));bottom:0;z-index:0;pointer-events:none;background-image:radial-gradient('));
+  assert.equal(env.doc.documentElement.style.getPropertyValue('--ymc-vibe-top'), '20px');
+
+  // A taller title strip (or a different layout offset) updates the CSS variable on resize.
+  top = 34;
+  env.win.dispatchEvent(new env.win.Event('resize'));
+  assert.equal(env.doc.documentElement.style.getPropertyValue('--ymc-vibe-top'), '34px');
+
+  // Removing the surface removes the whole block and the resize update becomes a no-op.
+  await app.removeSurface(surface.id);
+  assert.equal(env.doc.getElementById('ymc-surfaces'), null);
+  top = 50;
+  env.win.dispatchEvent(new env.win.Event('resize'));
+  assert.equal(env.doc.documentElement.style.getPropertyValue('--ymc-vibe-top'), '34px', 'stale offset is not written when there is no Vibe surface');
+  app.destroy();
+  assert.equal(env.doc.documentElement.style.getPropertyValue('--ymc-vibe-top'), '');
 });
 
 test('Background tab: app gradient picker, pattern, grain, live toggle and reset to no gradient', async () => {

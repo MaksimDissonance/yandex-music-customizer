@@ -133,6 +133,7 @@ export class Customizer {
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onDragOver = this._handleDragOver.bind(this);
     this._onDrop = this._handleDrop.bind(this);
+    this._onResize = () => this._updateVibeTop();
   }
 
   async init() {
@@ -156,6 +157,7 @@ export class Customizer {
     this.doc.addEventListener('keydown', this._onKeyDown, true);
     this.doc.addEventListener('dragover', this._onDragOver);
     this.doc.addEventListener('drop', this._onDrop);
+    this.win?.addEventListener?.('resize', this._onResize);
     this._startTrackTracking();
   }
 
@@ -168,6 +170,8 @@ export class Customizer {
     this.doc.removeEventListener('keydown', this._onKeyDown, true);
     this.doc.removeEventListener('dragover', this._onDragOver);
     this.doc.removeEventListener('drop', this._onDrop);
+    this.win?.removeEventListener?.('resize', this._onResize);
+    this.doc.documentElement.style.removeProperty('--ymc-vibe-top');
     this._revokeAllUrls();
     this._clearAllSurfaceRuntime();
     this.ui?.destroy();
@@ -1097,6 +1101,32 @@ export class Customizer {
       this.doc.head.appendChild(style);
     }
     style.textContent = css;
+    this._updateVibeTop();
+  }
+
+  /**
+   * The Vibe home layout starts its content column below a top strip. The surface ::before
+   * extends upward by that offset so the gradient covers the top strip as well.
+   */
+  _updateVibeTop() {
+    const hasVibeColumn = this.settings.background.surfaces.some((surface) => surface.enabled !== false
+      && /Content_main|VibePage_root|MainPage_vibeWidgetContainer/.test(surface.selector));
+    if (!hasVibeColumn) return;
+    let wrap = null;
+    try {
+      wrap = this.doc.querySelector('[class*="Content_root_newVibe"]');
+    } catch {
+      wrap = null;
+    }
+    if (!wrap) return;
+    let top = 20;
+    try {
+      const rect = wrap.getBoundingClientRect();
+      if (rect && Number.isFinite(rect.top) && rect.top >= 0 && rect.top < 200) top = Math.round(rect.top);
+    } catch {
+      top = 20;
+    }
+    this.doc.documentElement.style.setProperty('--ymc-vibe-top', `${top}px`);
   }
 
   // ---------- Current track, per-track and cover backgrounds ----------
@@ -1148,6 +1178,7 @@ export class Customizer {
 
   _pollTrack() {
     if (this._destroyed) return;
+    this._updateVibeTop();
     const track = this._readTrackSafe();
     if ((track?.key ?? null) === (this.track?.key ?? null)) return;
     this.syncTrack().catch((error) => console.error('[YMC] track sync failed', error));

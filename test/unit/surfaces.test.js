@@ -137,7 +137,10 @@ test('surfacesCss renders tinted images, solid fills, transparent holes and radi
   const runtime = new Map([['s1', { url: 'blob:orig', blurredUrl: null, blurredFor: null }]]);
   const image = surface({ fit: 'contain', color: '#112233', strength: 0.5, radius: 12 });
   const css = surfacesCss([image], runtime);
-  assert.ok(css.includes(':root:root:root main[class*="Content_main"],:root:root:root [class*="Content_root_newVibe"]{'), 'the main-area surface also paints the wider Vibe wrapper so the right edge is covered');
+  assert.ok(css.includes(':root:root:root main[class*="Content_main"]{'), 'regular pages paint the main card');
+  assert.ok(css.includes(':root:root:root [class*="Content_root_newVibe"]::before{content:"";position:absolute;left:0;right:0;top:calc(-1 * var(--ymc-vibe-top, 20px));bottom:0;z-index:0;pointer-events:none;background-image:linear-gradient('), 'Vibe home paints a wrapper pseudo-element extended up to the window top');
+  assert.ok(css.includes(':root:root:root:has(main[class*="Content_main_newVibe"]) [class*="DefaultLayout_rootNewVibe"]{background-image:none!important;}'), 'the Vibe layout orange gradient is removed');
+  assert.ok(css.includes(':root:root:root:has(main[class*="Content_main_newVibe"]) [class*="Content_main_newVibe"]'));
   assert.ok(css.includes(':root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}'), 'the Vibe canvas must not cover the custom background');
   assert.ok(css.includes('background-image:linear-gradient(rgba(17,34,51,0.5),rgba(17,34,51,0.5)),url("blob:orig")!important;'));
   assert.ok(css.includes('background-size:100% 100%,contain!important;'));
