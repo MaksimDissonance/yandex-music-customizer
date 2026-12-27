@@ -27,30 +27,35 @@ function sidebarHtml({ pins = [], withCollection = true, withNavIcons = true } =
   return `<aside class="Navbar_root__chF4R">${withNavIcons ? `<ul>${nav}</ul>` : `<ul>${nav}</ul>`}${list}</aside>`;
 }
 
-test('findLauncherAnchor puts the launcher right under the pinned "Классика" playlist', () => {
+test('findLauncherAnchor puts the launcher right above the pinned "Классика" playlist', () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Другое'), pinItem('Классика', '/playlists?playlistUuid=42')] }) });
   const anchor = findLauncherAnchor(env.doc);
   assert.ok(anchor);
-  assert.equal(anchor.after.getAttribute('data-test-id'), 'PIN_ITEM');
-  assert.match(anchor.after.textContent, /Классика/);
+  assert.equal(anchor.before.getAttribute('data-test-id'), 'PIN_ITEM');
+  assert.match(anchor.before.textContent, /Классика/);
   assert.equal(anchor.container.getAttribute('role'), 'list');
 });
 
-test('findLauncherAnchor falls back to the last pin, then to "Коллекция", then null', () => {
+test('findLauncherAnchor falls back above the first pin, then after "Коллекция", then null', () => {
   const noClassic = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Рок'), pinItem('Джаз')] }) });
-  const lastPin = findLauncherAnchor(noClassic.doc);
-  assert.match(lastPin.after.textContent, /Джаз/);
+  const firstPin = findLauncherAnchor(noClassic.doc);
+  assert.match(firstPin.before.textContent, /Рок/, 'no Классика: launcher opens the pinned section');
 
   const noPins = createTestEnv({ html: sidebarHtml({ pins: [] }) });
   const collection = findLauncherAnchor(noPins.doc);
-  assert.equal(collection.after.tagName, 'LI');
-  assert.match(collection.after.textContent, /Коллекция/);
+  assert.equal(collection.container.tagName, 'UL');
+  assert.equal(collection.before, null, 'appended right after the last nav item (Коллекция)');
+  const launcher = createSidebarLauncher({ doc: noPins.doc });
+  assert.equal(launcher.element.tagName, 'LI');
+  assert.equal(launcher.element.previousElementSibling.tagName, 'LI');
+  assert.match(launcher.element.previousElementSibling.textContent, /Коллекция/);
+  launcher.destroy();
 
   const noSidebar = createTestEnv({ html: '<div id="app"></div>' });
   assert.equal(findLauncherAnchor(noSidebar.doc), null);
 });
 
-test('init mounts a nav-style "Dissonance Customizer" button in the sidebar and it toggles the panel', async () => {
+test('init mounts a nav-style "Dissonance" button above Классика with the same size as nav items and it toggles the panel', async () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика', '/playlists?playlistUuid=42')] }) });
   const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
   await app.init();
@@ -58,16 +63,20 @@ test('init mounts a nav-style "Dissonance Customizer" button in the sidebar and 
   const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
   assert.ok(launcher, 'launcher is mounted in the sidebar');
   const classicPin = [...env.doc.querySelectorAll('[data-test-id="PIN_ITEM"]')][0];
-  assert.equal(launcher.previousElementSibling, classicPin, 'launcher sits directly below Классика');
+  assert.equal(launcher.nextElementSibling, classicPin, 'launcher sits directly above Классика');
   assert.equal(launcher.getAttribute('role'), 'listitem');
+  assert.match(LAUNCHER_CSS, /height:48px/, 'same height as the app nav items');
+  assert.match(LAUNCHER_CSS, /padding:12px 24px 12px 12px/, 'same padding/box as the app nav items');
+  assert.match(LAUNCHER_CSS, /\[class\*="PinsList_content"\]>\[data-ymc-launcher\]\{margin-left:6px;margin-right:-6px;\}/, 'aligned with the main nav column');
 
   const button = launcher.querySelector('.ymc-launcher-btn');
   assert.ok(button);
   assert.equal(button.tagName, 'BUTTON');
   assert.equal(button.type, 'button');
   assert.match(button.className, /_item_s3d3j_83/, 'borrows the app nav-item classes for the native look');
-  assert.match(button.querySelector('.ymc-launcher-title').textContent, /^Dissonance$/);
-  assert.match(button.querySelector('.ymc-launcher-sub').textContent, /^Customizer$/);
+  assert.match(button.getAttribute('aria-label'), /Dissonance Customizer/);
+  assert.equal(button.querySelector('.ymc-launcher-title').textContent.trim(), 'Dissonance');
+  assert.equal(button.querySelector('.ymc-launcher-sub'), null, 'single-line label like Поиск / Моя волна');
   assert.ok(button.querySelector('.ymc-launcher-icon svg'), 'D mark icon');
   assert.equal(launcher.style.getPropertyValue('--ymc-launcher-accent'), app.getViewState().uiAccent);
   assert.ok(env.doc.getElementById(LAUNCHER_STYLE_ID).textContent.includes('[data-ymc-launcher]'));
@@ -93,13 +102,13 @@ test('launcher uses fallback styling when the app nav item is not available', as
   app.destroy();
 });
 
-test('sidebar launcher is re-inserted under Классика after the app re-renders the sidebar', async () => {
+test('sidebar launcher is re-inserted above Классика after the app re-renders the sidebar', async () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
   const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
   await app.init();
   const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
   const classicPin = env.doc.querySelector('[data-test-id="PIN_ITEM"]');
-  assert.equal(launcher.previousElementSibling, classicPin);
+  assert.equal(launcher.nextElementSibling, classicPin);
 
   // The app re-renders the pinned list: it removes our node and appends another pin.
   launcher.remove();
@@ -112,7 +121,7 @@ test('sidebar launcher is re-inserted under Классика after the app re-re
 
   const again = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
   assert.ok(again, 'launcher returns after re-render');
-  assert.equal(again.previousElementSibling, classicPin, 'still right under Классика, not after the new pin');
+  assert.equal(again.nextElementSibling, classicPin, 'still right above Классика, not after the new pin');
   assert.equal(again.querySelector('.ymc-launcher-btn').tagName, 'BUTTON');
   app.destroy();
 });

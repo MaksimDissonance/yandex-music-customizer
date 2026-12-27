@@ -1,25 +1,23 @@
-// Sidebar launcher: an app-style menu item in the Yandex Music sidebar (right under the
-// pinned "Классика" playlist by default) that opens the Customizer panel. The visual style is
+// Sidebar launcher: an app-style menu item in the Yandex Music sidebar (right above the pinned
+// "Классика" playlist by default) that opens the Customizer panel. The visual style is
 // borrowed from the app's own navigation items at mount time, so it follows app updates and
 // light/dark themes without hard-coding the hashed CSS-module classes.
 
 export const LAUNCHER_ATTR = 'data-ymc-launcher';
 export const LAUNCHER_STYLE_ID = 'ymc-launcher';
 export const LAUNCHER_LABEL = 'Dissonance';
-export const LAUNCHER_SUB = 'Customizer';
 
 export const LAUNCHER_CSS = `
 [data-ymc-launcher]{margin:0;padding:0;list-style:none;}
-[data-ymc-launcher] .ymc-launcher-btn{width:100%;margin:0;border:0;cursor:pointer;font-family:inherit;text-align:left;-webkit-appearance:none;appearance:none;padding-top:6px;padding-bottom:6px;height:48px;}
+[class*="PinsList_content"]>[data-ymc-launcher]{margin-left:6px;margin-right:-6px;}
+[data-ymc-launcher] .ymc-launcher-btn{box-sizing:border-box;width:100%;height:48px;margin:0;padding:12px 24px 12px 12px;border:0;cursor:pointer;font-family:inherit;text-align:left;-webkit-appearance:none;appearance:none;}
 [data-ymc-launcher] .ymc-launcher-icon{display:flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;}
 [data-ymc-launcher] .ymc-launcher-icon svg{display:block;width:24px;height:24px;}
-[data-ymc-launcher] .ymc-launcher-text{display:flex;flex-direction:column;justify-content:center;line-height:1.05;min-width:0;}
-[data-ymc-launcher] .ymc-launcher-title{font-size:14px;font-weight:500;line-height:18px;color:inherit;}
-[data-ymc-launcher] .ymc-launcher-sub{font-size:11px;font-weight:500;line-height:13px;opacity:.72;color:inherit;}
-[data-ymc-launcher].is-fallback .ymc-launcher-btn{display:flex;align-items:center;border-radius:24px;background:transparent;color:rgba(255,255,255,.55);transition:background-color .2s,color .2s;padding-left:12px;padding-right:24px;}
+[data-ymc-launcher] .ymc-launcher-text{display:flex;align-items:center;min-width:0;margin-left:12px;white-space:nowrap;overflow:hidden;}
+[data-ymc-launcher] .ymc-launcher-title{font-size:14px;font-weight:500;line-height:20px;color:inherit;}
+[data-ymc-launcher].is-fallback .ymc-launcher-btn{display:flex;align-items:center;border-radius:24px;background:transparent;color:rgba(255,255,255,.55);transition:background-color .2s,color .2s;}
 [data-ymc-launcher].is-fallback .ymc-launcher-btn:hover{color:#ffffff;background:rgba(255,255,255,.08);}
 [data-ymc-launcher].is-fallback .ymc-launcher-btn:active{background:rgba(255,255,255,.12);}
-[data-ymc-launcher].is-fallback .ymc-launcher-text{margin-left:12px;}
 body.ym-light-theme [data-ymc-launcher].is-fallback .ymc-launcher-btn{color:rgba(0,0,0,.55);}
 body.ym-light-theme [data-ymc-launcher].is-fallback .ymc-launcher-btn:hover{color:#000000;background:rgba(0,0,0,.06);}
 `;
@@ -35,9 +33,10 @@ function isClassicPin(pin) {
 }
 
 /**
- * Finds where the launcher should be inserted: right after the "Классика" pinned playlist,
- * otherwise after the last pinned playlist, otherwise after the "Коллекция" menu item.
- * Returns `{ container, after }` or null when the app sidebar is not rendered yet.
+ * Finds where the launcher should be inserted: right above the "Классика" pinned playlist,
+ * otherwise above the first pinned playlist, otherwise right after the "Коллекция" menu item.
+ * Returns `{ container, before }` (`before === null` means append) or null when the sidebar
+ * is not rendered yet.
  */
 export function findLauncherAnchor(doc = globalThis.document) {
   const sidebar = doc?.querySelector?.('aside[class*="Navbar_root"]');
@@ -45,16 +44,16 @@ export function findLauncherAnchor(doc = globalThis.document) {
 
   const pins = [...sidebar.querySelectorAll('[data-test-id="PIN_ITEM"]')];
   const classic = pins.find(isClassicPin) ?? null;
-  const pinAnchor = classic ?? pins[pins.length - 1] ?? null;
-  if (pinAnchor?.parentElement) {
-    return { container: pinAnchor.parentElement, after: pinAnchor };
+  const pinBefore = classic ?? pins[0] ?? null;
+  if (pinBefore?.parentElement) {
+    return { container: pinBefore.parentElement, before: pinBefore };
   }
 
   const navItems = [...sidebar.querySelectorAll('a, button')];
   const collection = navItems.find((el) => normalizeText(el.textContent) === 'коллекция');
   const navAnchor = collection?.closest?.('li') ?? null;
   if (navAnchor?.parentElement) {
-    return { container: navAnchor.parentElement, after: navAnchor };
+    return { container: navAnchor.parentElement, before: navAnchor.nextElementSibling };
   }
   return null;
 }
@@ -75,8 +74,8 @@ export function launcherIconHtml() {
     + '</svg>';
 }
 
-export function buildLauncherElement(doc, { onToggle = null, accent = null } = {}) {
-  const wrap = doc.createElement('div');
+export function buildLauncherElement(doc, { onToggle = null, accent = null, tag = 'div' } = {}) {
+  const wrap = doc.createElement(tag);
   wrap.className = 'ymc-launcher';
   wrap.setAttribute('role', 'listitem');
   wrap.setAttribute(LAUNCHER_ATTR, '');
@@ -103,10 +102,7 @@ export function buildLauncherElement(doc, { onToggle = null, accent = null } = {
   const title = doc.createElement('span');
   title.className = 'ymc-launcher-title';
   title.textContent = LAUNCHER_LABEL;
-  const sub = doc.createElement('span');
-  sub.className = 'ymc-launcher-sub';
-  sub.textContent = LAUNCHER_SUB;
-  textBox.append(title, sub);
+  textBox.append(title);
 
   button.append(iconBox, textBox);
   button.addEventListener('click', (event) => {
@@ -135,7 +131,7 @@ export function createSidebarLauncher({
 
   const isInPlace = (target) => Boolean(element
     && element.parentElement === target.container
-    && element.previousElementSibling === target.after);
+    && element.nextElementSibling === target.before);
 
   function readAccent() {
     try { return getAccent ? getAccent() : null; } catch { return null; }
@@ -150,10 +146,11 @@ export function createSidebarLauncher({
       return null;
     }
     if (!element) {
-      element = buildLauncherElement(doc, { onToggle, accent: readAccent() });
+      const tag = /^(UL|OL)$/.test(target.container.tagName) ? 'li' : 'div';
+      element = buildLauncherElement(doc, { onToggle, accent: readAccent(), tag });
     }
     if (!isInPlace(target)) {
-      target.container.insertBefore(element, target.after.nextSibling);
+      target.container.insertBefore(element, target.before ?? null);
     }
     if (existing && existing !== element) existing.remove();
     return element;
