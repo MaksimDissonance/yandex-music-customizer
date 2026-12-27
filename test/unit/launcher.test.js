@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Customizer } from '../../src/plugin/app.js';
+import { SETTINGS_KEY } from '../../src/plugin/settings.js';
+import {
+  LAUNCHER_ATTR,
+  LAUNCHER_CSS,
+  LAUNCHER_STYLE_ID,
+  createSidebarLauncher,
+  findLauncherAnchor,
+} from '../../src/plugin/launcher.js';
+import { createTestEnv, pressKey, shadowOf } from '../helpers/env.js';
+
+function navLink(text, { href = '/search', active = false } = {}) {
+  return `<li class="_root_s3d3j_6"><a class="_root_nm0wu_2 _item_s3d3j_83 _item_direction_vertical_s3d3j_114" role="link" href="${href}"><div class="_iconContainer_s3d3j_144"><svg></svg></div><div class="_textContainer_s3d3j_153"><span>${text}</span></div></a></li>`;
+}
+
+function pinItem(title, href = '/playlists?playlistUuid=1') {
+  return `<div class="HorizontalCardContainer_root__YoAAP Pin_root__UyplT PinItem_root__WSoCn" role="listitem" data-test-id="PIN_ITEM"><a class="Pin_link__nz6I7" href="${href}"><div class="Pin_meta__MzX_7"><span data-test-id="PIN_TITLE">${title}</span><span data-test-id="PIN_SUBTITLE">Плейлист</span></div></a></div>`;
+}
+
+function sidebarHtml({ pins = [], withCollection = true, withNavIcons = true } = {}) {
+  const nav = withNavIcons
+    ? navLink('Поиск') + navLink('Моя волна', { href: '/' }) + (withCollection ? navLink('Коллекция', { href: '/collection' }) : '')
+    : (withCollection ? `<li class="plain-nav"><a href="/collection">Коллекция</a></li>` : '');
+  const list = pins.length ? `<div role="list" class="PinsList_content__9RG7s">${pins.join('')}</div>` : '';
+  return `<aside class="Navbar_root__chF4R">${withNavIcons ? `<ul>${nav}</ul>` : `<ul>${nav}</ul>`}${list}</aside>`;
+}
+
+test('findLauncherAnchor puts the launcher right under the pinned "Классика" playlist', () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Другое'), pinItem('Классика', '/playlists?playlistUuid=42')] }) });
+  const anchor = findLauncherAnchor(env.doc);
+  assert.ok(anchor);
+  assert.equal(anchor.after.getAttribute('data-test-id'), 'PIN_ITEM');
+  assert.match(anchor.after.textContent, /Классика/);
+  assert.equal(anchor.container.getAttribute('role'), 'list');
+});
+
+test('findLauncherAnchor falls back to the last pin, then to "Коллекция", then null', () => {
+  const noClassic = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Рок'), pinItem('Джаз')] }) });
+  const lastPin = findLauncherAnchor(noClassic.doc);
+  assert.match(lastPin.after.textContent, /Джаз/);
+
+  const noPins = createTestEnv({ html: sidebarHtml({ pins: [] }) });
+  const collection = findLauncherAnchor(noPins.doc);
+  assert.equal(collection.after.tagName, 'LI');
+  assert.match(collection.after.textContent, /Коллекция/);
+
+  const noSidebar = createTestEnv({ html: '<div id="app"></div>' });
+  assert.equal(findLauncherAnchor(noSidebar.doc), null);
+});
+
+test('init mounts a nav-style "Dissonance Customizer" button in the sidebar and it toggles the panel', async () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика', '/playlists?playlistUuid=42')] }) });
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+
+  const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+  assert.ok(launcher, 'launcher is mounted in the sidebar');
+  const classicPin = [...env.doc.querySelectorAll('[data-test-id="PIN_ITEM"]')][0];
+  assert.equal(launcher.previousElementSibling, classicPin, 'launcher sits directly below Классика');
+  assert.equal(launcher.getAttribute('role'), 'listitem');
+
+  const button = launcher.querySelector('.ymc-launcher-btn');
+  assert.ok(button);
+  assert.equal(button.tagName, 'BUTTON');
+  assert.equal(button.type, 'button');
+  assert.match(button.className, /_item_s3d3j_83/, 'borrows the app nav-item classes for the native look');
+  assert.match(button.querySelector('.ymc-launcher-title').textContent, /^Dissonance$/);
+  assert.match(button.querySelector('.ymc-launcher-sub').textContent, /^Customizer$/);
+  assert.ok(button.querySelector('.ymc-launcher-icon svg'), 'D mark icon');
+  assert.equal(launcher.style.getPropertyValue('--ymc-launcher-accent'), app.getViewState().uiAccent);
+  assert.ok(env.doc.getElementById(LAUNCHER_STYLE_ID).textContent.includes('[data-ymc-launcher]'));
+
+  button.click();
+  assert.equal(app.getViewState().panelOpen, true, 'click opens the panel');
+  button.click();
+  assert.equal(app.getViewState().panelOpen, false, 'second click closes the panel');
+
+  app.destroy();
+  assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), null);
+  assert.equal(env.doc.getElementById(LAUNCHER_STYLE_ID), null);
+});
+
+test('launcher uses fallback styling when the app nav item is not available', async () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')], withNavIcons: false, withCollection: false }) });
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+  const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+  assert.ok(launcher);
+  assert.ok(launcher.classList.contains('is-fallback'));
+  assert.ok(LAUNCHER_CSS.includes('.is-fallback'));
+  app.destroy();
+});
+
+test('sidebar launcher is re-inserted under Классика after the app re-renders the sidebar', async () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+  const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+  const classicPin = env.doc.querySelector('[data-test-id="PIN_ITEM"]');
+  assert.equal(launcher.previousElementSibling, classicPin);
+
+  // The app re-renders the pinned list: it removes our node and appends another pin.
+  launcher.remove();
+  const pinsList = env.doc.querySelector('[class*="PinsList_content"]');
+  const other = env.doc.createElement('div');
+  other.setAttribute('data-test-id', 'PIN_ITEM');
+  other.innerHTML = '<span data-test-id="PIN_TITLE">Новый плейлист</span>';
+  pinsList.append(other);
+  await new Promise((resolve) => setTimeout(resolve, 260));
+
+  const again = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+  assert.ok(again, 'launcher returns after re-render');
+  assert.equal(again.previousElementSibling, classicPin, 'still right under Классика, not after the new pin');
+  assert.equal(again.querySelector('.ymc-launcher-btn').tagName, 'BUTTON');
+  app.destroy();
+});
+
+test('sidebar launcher can be removed independently and the observer cleans up', () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
+  let toggles = 0;
+  const launcher = createSidebarLauncher({ doc: env.doc, onToggle: () => { toggles += 1; }, debounceMs: 20 });
+  assert.ok(launcher.element);
+  launcher.element.querySelector('.ymc-launcher-btn').click();
+  assert.equal(toggles, 1);
+  launcher.destroy();
+  assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), null);
+});
+
+test('View tab has a toggle to hide the floating D icon; the icon stays hidden after closing the panel', async () => {
+  const env = createTestEnv();
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+  const { storage, win } = env;
+  assert.ok(shadowOf(app).querySelector('[data-trigger]'), 'trigger is shown by default');
+
+  pressKey(win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  const root = shadowOf(app);
+  root.querySelector('[data-action="tab"][data-tab="view"]').click();
+  const toggle = shadowOf(app).querySelector('input[data-ui="showTrigger"]');
+  assert.ok(toggle, 'showTrigger toggle is rendered in the View tab');
+  assert.equal(toggle.checked, true);
+
+  toggle.checked = false;
+  toggle.dispatchEvent(new win.Event('change', { bubbles: true }));
+  assert.equal(app.getViewState().showTrigger, false);
+  assert.equal(JSON.parse(storage.getItem(SETTINGS_KEY)).ui.showTrigger, false);
+
+  pressKey(win, 'Escape', { key: 'Escape' });
+  assert.equal(app.getViewState().panelOpen, false);
+  assert.equal(shadowOf(app).querySelector('[data-trigger]'), null, 'no floating D icon after hiding it');
+  assert.match(shadowOf(app).querySelector('[data-panel]').getAttribute('aria-hidden'), /true/);
+
+  // The panel can still be opened by hotkey, and the toggle restores the icon.
+  pressKey(win, 'KeyY', { ctrlKey: true, shiftKey: true });
+  assert.equal(app.getViewState().panelOpen, true);
+  shadowOf(app).querySelector('[data-action="tab"][data-tab="view"]').click();
+  const toggle2 = shadowOf(app).querySelector('input[data-ui="showTrigger"]');
+  assert.equal(toggle2.checked, false, 'toggle reflects the saved setting');
+  toggle2.checked = true;
+  toggle2.dispatchEvent(new win.Event('change', { bubbles: true }));
+  pressKey(win, 'Escape', { key: 'Escape' });
+  assert.ok(shadowOf(app).querySelector('[data-trigger]'), 'turning it back on restores the icon');
+
+  // Saved value survives a restart.
+  app.setShowTrigger(false);
+  const app2 = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app2.init();
+  assert.equal(app2.getViewState().showTrigger, false);
+  assert.equal(shadowOf(app2).querySelector('[data-trigger]'), null);
+  app.destroy();
+  app2.destroy();
+});

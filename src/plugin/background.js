@@ -1,4 +1,4 @@
-import { THEME_TOKEN_SCOPE, rgba } from './theme.js';
+﻿import { THEME_TOKEN_SCOPE, rgba } from './theme.js';
 import { decorDeclarations, decorKeyframesCss, findGradient } from './patterns.js';
 
 export const ALLOWED_BACKGROUND_TYPES = new Set([
@@ -277,11 +277,14 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
   const dim = Number((Number.isFinite(background.dim) ? Math.min(0.8, Math.max(0, background.dim)) : 0.35).toFixed(2));
   const dimColor = `rgba(0,0,0,${dim})`;
   const fullscreenSelector = '[class*="FullscreenPlayerDesktop_root"]';
-  // The lyrics mode ("Текстомузыка") paints a bottom fade band in a fixed theme color on top of
-  // the fullscreen player. Over a custom background it reads as a mismatched grey rectangle,
-  // so the band is switched off and the lyrics content itself fades out at the bottom instead.
-  const lyricsFadeReset = `${fullscreenSelector} [class*="SyncLyrics_content"]::after{display:none!important;}`
-    + `${fullscreenSelector} [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}`;
+  // The fullscreen player's side panels (lyrics mode "Текстомузыка" and the play queue) paint
+  // bottom/top fade bands in a fixed theme color on top of the fullscreen player. Over a custom
+  // background they read as mismatched grey rectangles, so the bands are switched off and the
+  // panel content itself fades out at those edges via a mask instead.
+  const fullscreenFadeReset = `${fullscreenSelector} [class*="SyncLyrics_content"]::after{display:none!important;}`
+    + `${fullscreenSelector} [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}`
+    + `${fullscreenSelector} [class*="PlayQueue_root"]::before,${fullscreenSelector} [class*="PlayQueue_root"]::after{display:none!important;}`
+    + `${fullscreenSelector} [class*="PlayQueue_root"]{-webkit-mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;}`;
 
   if (gradient) {
     const decor = decorDeclarations({
@@ -304,7 +307,7 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
       css += appWideLayersCss(backdropRule, themeColors, prefersLight);
     }
     if (background.showInPlayer || background.showInApp) {
-      css += `${fullscreenSelector}{${decor.decl}${anim}}${lyricsFadeReset}`;
+      css += `${fullscreenSelector}{${decor.decl}${anim}}${fullscreenFadeReset}`;
     }
     if (decor.animated) css += `\n${decorKeyframesCss(decor)}`;
     return css;
@@ -326,7 +329,7 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
     css += `${fullscreenSelector}{background-color:transparent!important;`
       + 'background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective)!important;'
       + 'background-size:var(--ymc-bg-size)!important;background-position:center!important;background-repeat:no-repeat!important;}'
-      + lyricsFadeReset;
+      + fullscreenFadeReset;
   }
 
   return css;

@@ -54,6 +54,7 @@ import {
   buildUiAppearance,
 } from './ui-theme.js';
 import { createUi } from './ui.js';
+import { LAUNCHER_ATTR, LAUNCHER_CSS, LAUNCHER_STYLE_ID, createSidebarLauncher } from './launcher.js';
 
 const TABS = new Set(['theme', 'background', 'buttons', 'view']);
 const COLOR_KEYS = new Set(['accent', 'background', 'panel', 'text']);
@@ -92,6 +93,7 @@ export class Customizer {
     this.ui = null;
     this.hostElement = null;
     this.backdrop = null;
+    this.launcher = null;
 
     // Per-surface custom backgrounds (blobs and object URLs by surface id)
     this.surfaceRuntime = new Map();
@@ -161,6 +163,7 @@ export class Customizer {
     this._applyMoves();
     this.ui = createUi(this);
     this.ui.render();
+    this._mountLauncher();
     this.doc.addEventListener('keydown', this._onKeyDown, true);
     this.doc.addEventListener('dragover', this._onDragOver);
     this.doc.addEventListener('drop', this._onDrop);
@@ -181,6 +184,7 @@ export class Customizer {
     this.doc.documentElement.style.removeProperty('--ymc-vibe-top');
     this._revokeAllUrls();
     this._clearAllSurfaceRuntime();
+    this._destroyLauncher();
     this.ui?.destroy();
     this.ui = null;
     this.hostElement = null;
@@ -1484,7 +1488,7 @@ export class Customizer {
     if (el === this.hostElement || el === this.backdrop) return true;
     try {
       if (this.hostElement?.contains(el)) return true;
-      if (el.closest?.('ymc-customizer, ymc-backdrop')) return true;
+      if (el.closest?.('ymc-customizer, ymc-backdrop, [data-ymc-launcher]')) return true;
     } catch {
       return false;
     }
@@ -1911,6 +1915,29 @@ export class Customizer {
       this.backdrop = this.doc.createElement('ymc-backdrop');
       this.doc.body.appendChild(this.backdrop);
     }
+  }
+
+  _mountLauncher() {
+    this._destroyLauncher();
+    let style = this.doc.getElementById(LAUNCHER_STYLE_ID);
+    if (!style) {
+      style = this.doc.createElement('style');
+      style.id = LAUNCHER_STYLE_ID;
+      this.doc.head.appendChild(style);
+    }
+    style.textContent = LAUNCHER_CSS;
+    this.launcher = createSidebarLauncher({
+      doc: this.doc,
+      onToggle: () => this.togglePanel(),
+      getAccent: () => this.getViewState().uiAccent,
+    });
+  }
+
+  _destroyLauncher() {
+    this.launcher?.destroy();
+    this.launcher = null;
+    this.doc.getElementById(LAUNCHER_STYLE_ID)?.remove();
+    this.doc.querySelector(`[${LAUNCHER_ATTR}]`)?.remove();
   }
 
   _applyTheme() {

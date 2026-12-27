@@ -155,6 +155,8 @@ test('backgroundCss builds fullscreen rules with fit, dim and blurred variant', 
   assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"]'));
   assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'), 'the lyrics mode bottom fade must not paint a grey band over the cover');
   assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}'), 'lyrics fade out smoothly via a mask instead of a solid band');
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]::before,[class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]::after{display:none!important;}'), 'the play queue fixed-color top/bottom fades must not paint grey bands over the cover');
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]{-webkit-mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;}'), 'queue content fades out via a mask instead');
   assert.ok(css.includes('background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective)!important'));
   assert.ok(!css.includes('html.ymc-app-bg'));
 

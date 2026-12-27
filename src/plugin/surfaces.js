@@ -161,10 +161,13 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
   }
   if (keyframes.size) css += `\n${[...keyframes.values()].join('\n')}`;
   if (hasFullscreenSurface) {
-    // The lyrics mode's fixed-color bottom fade shows as a grey band over a custom player
-    // background; hide the band and fade the lyrics content out with a mask instead.
+    // The fullscreen player's side panels (lyrics mode, play queue) paint fixed-color fade bands
+    // that show as grey rectangles over a custom player background; hide the bands and fade the
+    // panel content itself out at the same edges with a mask instead.
     css += '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'
-      + '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}';
+      + '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}'
+      + '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]::before,:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]::after{display:none!important;}'
+      + '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="PlayQueue_root"]{-webkit-mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;}';
   }
   return css;
 }

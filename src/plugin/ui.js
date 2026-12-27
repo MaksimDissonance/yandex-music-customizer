@@ -614,6 +614,11 @@ function viewTab(s) {
       <p class="hint" style="margin-top:9px">Перекрашивает кнопки, переключатели, активные карточки и точку у буквы D.</p>
     </div>
     <div class="section">
+      <h3 class="section-title">Значок Customizer</h3>
+      ${toggleRow({ dataAttr: 'data-ui', key: 'showTrigger', label: 'Показывать значок D у края экрана', sub: 'Плавающая кнопка слева открывает панель настроек', checked: s.ui?.showTrigger !== false })}
+      <p class="hint" style="margin-top:9px">Если выключить, значок D исчезнет. Открыть панель можно кнопкой «Dissonance Customizer» в боковом меню (под «Классикой») или сочетанием Ctrl+Shift+Y.</p>
+    </div>
+    <div class="section">
       <h3 class="section-title">Запуск вместе с Яндекс Музыкой</h3>
       ${toggleRow({ dataAttr: 'data-general', key: 'autostart', label: 'Запускать Customizer автоматически', sub: 'Подключается сам при любом запуске Яндекс Музыки', checked: s.general?.autostart !== false })}
       <p class="hint" style="margin-top:9px">Фоновый наблюдатель в автозагрузке Windows ждёт запуск Яндекс Музыки и подключает плагин. Выключи, если хочешь запускать Customizer только ярлыком «Яндекс Музыка — Customizer».</p>
@@ -645,6 +650,8 @@ export function createUi(app) {
     for (const [name, value] of Object.entries(state.uiVars ?? {})) {
       host.style.setProperty(name, value);
     }
+    const launcher = app.doc?.querySelector?.('[data-ymc-launcher]');
+    if (launcher && state.uiAccent) launcher.style.setProperty('--ymc-launcher-accent', state.uiAccent);
   }
 
   function syncThemeSelection(state = app.getViewState()) {
