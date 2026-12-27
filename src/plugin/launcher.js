@@ -1,7 +1,8 @@
-// Sidebar launcher: an app-style menu item in the Yandex Music sidebar (right above the pinned
-// "Классика" playlist by default) that opens the Customizer panel. The visual style is
-// borrowed from the app's own navigation items at mount time, so it follows app updates and
-// light/dark themes without hard-coding the hashed CSS-module classes.
+// Sidebar launcher: an app-style menu item in the Yandex Music sidebar (right after
+// "Коллекция" in the main menu list, above the pinned "Классика" playlist) that opens the
+// Customizer panel. The visual style is borrowed from the app's own navigation items at mount
+// time, so it follows app updates and light/dark themes without hard-coding the hashed
+// CSS-module classes.
 
 export const LAUNCHER_ATTR = 'data-ymc-launcher';
 export const LAUNCHER_STYLE_ID = 'ymc-launcher';
@@ -33,14 +34,23 @@ function isClassicPin(pin) {
 }
 
 /**
- * Finds where the launcher should be inserted: right above the "Классика" pinned playlist,
- * otherwise above the first pinned playlist, otherwise right after the "Коллекция" menu item.
- * Returns `{ container, before }` (`before === null` means append) or null when the sidebar
- * is not rendered yet.
+ * Finds where the launcher should be inserted. Primary place is the main navigation list right
+ * after the "Коллекция" item — there it inherits the same 4 px row gaps as «Поиск» / «Моя
+ * волна» / «Концерты» and sits right above the pinned playlists block with «Классика».
+ * Fallbacks: above «Классика» inside the pinned list, above the first pin, or the end of the
+ * first nav list. Returns `{ container, before }` (`before === null` means append) or null.
  */
 export function findLauncherAnchor(doc = globalThis.document) {
   const sidebar = doc?.querySelector?.('aside[class*="Navbar_root"]');
   if (!sidebar) return null;
+
+  const navItems = [...sidebar.querySelectorAll('a, button')];
+  const collection = navItems.find((el) => normalizeText(el.textContent) === 'коллекция');
+  const collectionLi = collection?.closest?.('li') ?? null;
+  const navList = collectionLi?.parentElement ?? null;
+  if (navList && collectionLi) {
+    return { container: navList, before: collectionLi.nextElementSibling };
+  }
 
   const pins = [...sidebar.querySelectorAll('[data-test-id="PIN_ITEM"]')];
   const classic = pins.find(isClassicPin) ?? null;
@@ -49,12 +59,8 @@ export function findLauncherAnchor(doc = globalThis.document) {
     return { container: pinBefore.parentElement, before: pinBefore };
   }
 
-  const navItems = [...sidebar.querySelectorAll('a, button')];
-  const collection = navItems.find((el) => normalizeText(el.textContent) === 'коллекция');
-  const navAnchor = collection?.closest?.('li') ?? null;
-  if (navAnchor?.parentElement) {
-    return { container: navAnchor.parentElement, before: navAnchor.nextElementSibling };
-  }
+  const anyList = sidebar.querySelector('ol, ul');
+  if (anyList) return { container: anyList, before: null };
   return null;
 }
 
@@ -122,6 +128,7 @@ export function createSidebarLauncher({
   doc = globalThis.document,
   onToggle = null,
   getAccent = null,
+  onLayout = null,
   debounceMs = 120,
 } = {}) {
   let element = null;
@@ -143,6 +150,7 @@ export function createSidebarLauncher({
     const existing = doc.querySelector(`[${LAUNCHER_ATTR}]`);
     if (!target) {
       existing?.remove();
+      onLayout?.();
       return null;
     }
     if (!element) {
@@ -153,6 +161,7 @@ export function createSidebarLauncher({
       target.container.insertBefore(element, target.before ?? null);
     }
     if (existing && existing !== element) existing.remove();
+    onLayout?.();
     return element;
   }
 

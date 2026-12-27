@@ -616,7 +616,7 @@ function viewTab(s) {
     <div class="section">
       <h3 class="section-title">Значок Customizer</h3>
       ${toggleRow({ dataAttr: 'data-ui', key: 'showTrigger', label: 'Показывать значок D у края экрана', sub: 'Плавающая кнопка слева открывает панель настроек', checked: s.ui?.showTrigger !== false })}
-      <p class="hint" style="margin-top:9px">Если выключить, значок D исчезнет. Открыть панель можно кнопкой «Dissonance» в боковом меню (над «Классикой») или сочетанием Ctrl+Shift+Y.</p>
+      <p class="hint" style="margin-top:9px">Если выключить, значок D исчезнет. Открыть панель можно кнопкой «Dissonance» в боковом меню (сразу после «Коллекции») или сочетанием Ctrl+Shift+Y.</p>
     </div>
     <div class="section">
       <h3 class="section-title">Запуск вместе с Яндекс Музыкой</h3>

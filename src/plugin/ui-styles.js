@@ -77,7 +77,7 @@ svg { display: block; flex: none; }
 .trigger {
   position: fixed;
   left: 0;
-  top: 50%;
+  top: var(--u-trigger-top, 50%);
   transform: translateY(-50%);
   width: 44px;
   height: 54px;

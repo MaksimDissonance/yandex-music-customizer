@@ -135,7 +135,10 @@ export class Customizer {
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onDragOver = this._handleDragOver.bind(this);
     this._onDrop = this._handleDrop.bind(this);
-    this._onResize = () => this._updateVibeTop();
+    this._onResize = () => {
+      this._updateVibeTop();
+      this._syncTriggerPosition();
+    };
   }
 
   async init() {
@@ -1930,12 +1933,48 @@ export class Customizer {
       doc: this.doc,
       onToggle: () => this.togglePanel(),
       getAccent: () => this.getViewState().uiAccent,
+      onLayout: () => this._syncTriggerPosition(),
     });
+    this._syncTriggerPosition();
+  }
+
+  /**
+   * The floating D tab sits at the vertical middle of the window (over the sidebar). When the
+   * sidebar launcher happens to be at that height, the tab would cover its icon — nudge the
+   * tab up (or down, if there's no room) so the launcher row stays clear.
+   */
+  _syncTriggerPosition() {
+    const host = this.hostElement;
+    if (!host) return;
+    const launcher = this.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+    const viewportH = Number(this.win?.innerHeight) || 0;
+    if (!launcher || !viewportH || typeof launcher.getBoundingClientRect !== 'function') {
+      host.style.removeProperty('--u-trigger-top');
+      return;
+    }
+    const rect = launcher.getBoundingClientRect();
+    if (!rect || !rect.height) {
+      host.style.removeProperty('--u-trigger-top');
+      return;
+    }
+    const triggerH = 54;
+    const gap = 8;
+    const defaultCenter = viewportH / 2;
+    const overlaps = defaultCenter - triggerH / 2 < rect.bottom + gap
+      && defaultCenter + triggerH / 2 > rect.top - gap;
+    if (!overlaps) {
+      host.style.removeProperty('--u-trigger-top');
+      return;
+    }
+    let center = rect.top - gap - triggerH / 2;
+    if (center - triggerH / 2 < 8) center = rect.bottom + gap + triggerH / 2;
+    host.style.setProperty('--u-trigger-top', `${Math.round(center)}px`);
   }
 
   _destroyLauncher() {
     this.launcher?.destroy();
     this.launcher = null;
+    this.hostElement?.style.removeProperty('--u-trigger-top');
     this.doc.getElementById(LAUNCHER_STYLE_ID)?.remove();
     this.doc.querySelector(`[${LAUNCHER_ATTR}]`)?.remove();
   }

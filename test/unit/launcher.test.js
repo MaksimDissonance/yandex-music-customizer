@@ -10,6 +10,7 @@ import {
   findLauncherAnchor,
 } from '../../src/plugin/launcher.js';
 import { createTestEnv, pressKey, shadowOf } from '../helpers/env.js';
+import { SHADOW_CSS } from '../../src/plugin/ui-styles.js';
 
 function navLink(text, { href = '/search', active = false } = {}) {
   return `<li class="_root_s3d3j_6"><a class="_root_nm0wu_2 _item_s3d3j_83 _item_direction_vertical_s3d3j_114" role="link" href="${href}"><div class="_iconContainer_s3d3j_144"><svg></svg></div><div class="_textContainer_s3d3j_153"><span>${text}</span></div></a></li>`;
@@ -27,47 +28,56 @@ function sidebarHtml({ pins = [], withCollection = true, withNavIcons = true } =
   return `<aside class="Navbar_root__chF4R">${withNavIcons ? `<ul>${nav}</ul>` : `<ul>${nav}</ul>`}${list}</aside>`;
 }
 
-test('findLauncherAnchor puts the launcher right above the pinned "Классика" playlist', () => {
+test('findLauncherAnchor puts the launcher after «Коллекция» in the main nav list (above Классика)', () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Другое'), pinItem('Классика', '/playlists?playlistUuid=42')] }) });
   const anchor = findLauncherAnchor(env.doc);
   assert.ok(anchor);
-  assert.equal(anchor.before.getAttribute('data-test-id'), 'PIN_ITEM');
-  assert.match(anchor.before.textContent, /Классика/);
-  assert.equal(anchor.container.getAttribute('role'), 'list');
+  assert.equal(anchor.container.tagName, 'UL', 'same list as Поиск / Моя волна / Коллекция');
+  assert.equal(anchor.before, null, 'appended right after the last nav item (Коллекция)');
+  const launcher = createSidebarLauncher({ doc: env.doc });
+  assert.equal(launcher.element.tagName, 'LI');
+  assert.equal(launcher.element.parentElement, anchor.container);
+  assert.match(launcher.element.previousElementSibling.textContent, /Коллекция/);
+  const classicPin = [...env.doc.querySelectorAll('[data-test-id="PIN_ITEM"]')].find((p) => /Классика/.test(p.textContent));
+  assert.ok(launcher.element.compareDocumentPosition(classicPin) & env.win.Node.DOCUMENT_POSITION_FOLLOWING, 'launcher comes before Классика in the sidebar');
+  launcher.destroy();
 });
 
-test('findLauncherAnchor falls back above the first pin, then after "Коллекция", then null', () => {
-  const noClassic = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Рок'), pinItem('Джаз')] }) });
+test('findLauncherAnchor falls back to the pinned list (above Классика / first pin), then null', () => {
+  const pinsOnly = `<aside class="Navbar_root__chF4R"><div role="list" class="PinsList_content__9RG7s">${pinItem('Рок')}${pinItem('Классика')}${pinItem('Джаз')}</div></aside>`;
+  const env = createTestEnv({ html: pinsOnly });
+  const anchor = findLauncherAnchor(env.doc);
+  assert.equal(anchor.container.getAttribute('role'), 'list');
+  assert.match(anchor.before.textContent, /Классика/);
+  const launcher = createSidebarLauncher({ doc: env.doc });
+  assert.equal(launcher.element.nextElementSibling, anchor.before);
+  assert.equal(launcher.element.parentElement, anchor.container);
+  launcher.destroy();
+
+  const noClassic = createTestEnv({ html: `<aside class="Navbar_root__chF4R"><div role="list" class="PinsList_content__9RG7s">${pinItem('Рок')}${pinItem('Джаз')}</div></aside>` });
   const firstPin = findLauncherAnchor(noClassic.doc);
   assert.match(firstPin.before.textContent, /Рок/, 'no Классика: launcher opens the pinned section');
-
-  const noPins = createTestEnv({ html: sidebarHtml({ pins: [] }) });
-  const collection = findLauncherAnchor(noPins.doc);
-  assert.equal(collection.container.tagName, 'UL');
-  assert.equal(collection.before, null, 'appended right after the last nav item (Коллекция)');
-  const launcher = createSidebarLauncher({ doc: noPins.doc });
-  assert.equal(launcher.element.tagName, 'LI');
-  assert.equal(launcher.element.previousElementSibling.tagName, 'LI');
-  assert.match(launcher.element.previousElementSibling.textContent, /Коллекция/);
-  launcher.destroy();
 
   const noSidebar = createTestEnv({ html: '<div id="app"></div>' });
   assert.equal(findLauncherAnchor(noSidebar.doc), null);
 });
 
-test('init mounts a nav-style "Dissonance" button above Классика with the same size as nav items and it toggles the panel', async () => {
+test('init mounts a nav-style "Dissonance" button after «Коллекция» with the same size as nav items and it toggles the panel', async () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика', '/playlists?playlistUuid=42')] }) });
   const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
   await app.init();
 
   const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
   assert.ok(launcher, 'launcher is mounted in the sidebar');
-  const classicPin = [...env.doc.querySelectorAll('[data-test-id="PIN_ITEM"]')][0];
-  assert.equal(launcher.nextElementSibling, classicPin, 'launcher sits directly above Классика');
+  const collectionLi = [...env.doc.querySelectorAll('aside li')].find((li) => /Коллекция/.test(li.textContent));
+  assert.equal(launcher.tagName, 'LI');
+  assert.equal(launcher.parentElement, collectionLi.parentElement, 'inside the main nav list, no extra margins/gaps');
+  assert.equal(launcher.previousElementSibling, collectionLi, 'right after Коллекция, in the same 4 px flex-gap flow');
+  const classicPin = env.doc.querySelector('[data-test-id="PIN_ITEM"]');
+  assert.ok(launcher.compareDocumentPosition(classicPin) & env.win.Node.DOCUMENT_POSITION_FOLLOWING, 'sits above Классика in the sidebar');
   assert.equal(launcher.getAttribute('role'), 'listitem');
   assert.match(LAUNCHER_CSS, /height:48px/, 'same height as the app nav items');
   assert.match(LAUNCHER_CSS, /padding:12px 24px 12px 12px/, 'same padding/box as the app nav items');
-  assert.match(LAUNCHER_CSS, /\[class\*="PinsList_content"\]>\[data-ymc-launcher\]\{margin-left:6px;margin-right:-6px;\}/, 'aligned with the main nav column');
 
   const button = launcher.querySelector('.ymc-launcher-btn');
   assert.ok(button);
@@ -102,26 +112,27 @@ test('launcher uses fallback styling when the app nav item is not available', as
   app.destroy();
 });
 
-test('sidebar launcher is re-inserted above Классика after the app re-renders the sidebar', async () => {
+test('sidebar launcher is re-inserted after «Коллекция» when the app re-renders the sidebar', async () => {
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
   const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
   await app.init();
   const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
-  const classicPin = env.doc.querySelector('[data-test-id="PIN_ITEM"]');
-  assert.equal(launcher.nextElementSibling, classicPin);
+  const collectionLi = [...env.doc.querySelectorAll('aside li')].find((li) => /Коллекция/.test(li.textContent));
+  assert.equal(launcher.previousElementSibling, collectionLi);
 
-  // The app re-renders the pinned list: it removes our node and appends another pin.
+  // The app re-renders the nav list: our node disappears and a new nav item is appended.
   launcher.remove();
-  const pinsList = env.doc.querySelector('[class*="PinsList_content"]');
-  const other = env.doc.createElement('div');
-  other.setAttribute('data-test-id', 'PIN_ITEM');
-  other.innerHTML = '<span data-test-id="PIN_TITLE">Новый плейлист</span>';
-  pinsList.append(other);
+  const navList = collectionLi.parentElement;
+  const extra = env.doc.createElement('li');
+  extra.innerHTML = '<a class="_root_nm0wu_2 _item_s3d3j_83">Что-то ещё</a>';
+  navList.append(extra);
   await new Promise((resolve) => setTimeout(resolve, 260));
 
   const again = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
   assert.ok(again, 'launcher returns after re-render');
-  assert.equal(again.nextElementSibling, classicPin, 'still right above Классика, not after the new pin');
+  assert.equal(again.parentElement, navList);
+  assert.equal(again.previousElementSibling, collectionLi, 'still right after Коллекция');
+  assert.equal(again.nextElementSibling, extra, 'before following nav items');
   assert.equal(again.querySelector('.ymc-launcher-btn').tagName, 'BUTTON');
   app.destroy();
 });
@@ -135,6 +146,35 @@ test('sidebar launcher can be removed independently and the observer cleans up',
   assert.equal(toggles, 1);
   launcher.destroy();
   assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), null);
+});
+
+test('floating D tab is nudged away when its centered position would cover the sidebar launcher', async () => {
+  assert.ok(SHADOW_CSS.includes('top: var(--u-trigger-top, 50%)'), 'trigger top is driven by the CSS variable');
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
+  Object.defineProperty(env.win, 'innerHeight', { value: 800, configurable: true });
+  const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app.init();
+  const host = env.doc.querySelector('ymc-customizer');
+  const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
+
+  // Default layout: launcher sits at y 404..452; centered tab (h 54) would be 373..427 and cover it.
+  launcher.getBoundingClientRect = () => ({ top: 404, bottom: 452, left: 20, right: 212, width: 192, height: 48 });
+  app._syncTriggerPosition();
+  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '369px', 'tab moves up with an 8px gap above the launcher');
+
+  // Far from the vertical middle: centered tab does not intersect, keep the default 50%.
+  launcher.getBoundingClientRect = () => ({ top: 100, bottom: 148, left: 20, right: 212, width: 192, height: 48 });
+  app._syncTriggerPosition();
+  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '');
+
+  // Not enough room above: tab moves below the launcher instead.
+  launcher.getBoundingClientRect = () => ({ top: 40, bottom: 88, left: 20, right: 212, width: 192, height: 48 });
+  Object.defineProperty(env.win, 'innerHeight', { value: 110, configurable: true });
+  app._syncTriggerPosition();
+  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '123px');
+
+  app.destroy();
+  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '');
 });
 
 test('View tab has a toggle to hide the floating D icon; the icon stays hidden after closing the panel', async () => {
