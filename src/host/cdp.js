@@ -142,10 +142,14 @@ export function connectCdp(wsUrl, { WebSocketImpl = globalThis.WebSocket, timeou
 
 export async function injectSource(client, source) {
   await client.send('Page.enable');
-  await client.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  const added = await client.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  if (added && typeof added === 'object' && added.identifier) {
+    client.injectedScriptId = added.identifier;
+  }
   await client.send('Runtime.evaluate', {
     expression: source,
     awaitPromise: false,
     returnByValue: false,
   });
+  return added;
 }

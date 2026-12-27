@@ -137,6 +137,13 @@ export class Customizer {
   }
 
   async init() {
+    // A host command (e.g. "remove Customizer from Music") belongs only to the session
+    // that requested it; clear any stale command before the host monitor can read it again.
+    try {
+      this.storage.removeItem?.(HOST_COMMAND_KEY);
+    } catch {
+      // Storage may be unavailable; the host also clears the command when handling it.
+    }
     this.settings = loadSettings(this.storage);
     this._ensureBackdrop();
     this._applyTheme();
@@ -369,17 +376,22 @@ export class Customizer {
     return true;
   }
 
-  requestUninstall() {
+  /**
+   * Reversibly removes the customizer from Yandex Music: restores the current window to
+   * the original app, disables autostart and leaves the shortcuts in place so the user can
+   * launch Customizer again at any time.
+   */
+  detachFromMusic() {
     this.settings.general.autostart = false;
     try {
-      this.storage.setItem(HOST_COMMAND_KEY, JSON.stringify({ cmd: 'uninstall', at: Date.now() }));
+      this.storage.setItem(HOST_COMMAND_KEY, JSON.stringify({ cmd: 'detach', at: Date.now() }));
     } catch {
-      this._setError('Не удалось передать команду удаления.');
+      this._setError('Не удалось передать команду.');
       return false;
     }
     this.message = {
       type: 'success',
-      text: 'Customizer убран: автозапуск и ярлыки удаляются. Текущее окно продолжит работать до закрытия; папку проекта можно удалить вручную.',
+      text: 'Customizer убирается из Яндекс Музыки: Музыка перезапустится без плагина, автозапуск отключён. Запустить снова — ярлык «Яндекс Музыка — Customizer».',
     };
     this._save();
     this.ui?.render();

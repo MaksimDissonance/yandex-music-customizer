@@ -17,7 +17,6 @@ import {
   readAutostartEnabled,
   startupShortcutPath,
   syncStartupShortcut,
-  uninstallHostIntegration,
   watchVbsPath,
   writeAutostartEnabled,
   writeVbsFile,
@@ -433,32 +432,17 @@ test('syncStartupShortcut installs a hidden watch launcher in Startup and remove
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 
-test('uninstallHostIntegration removes Startup link, launchers and visible shortcuts', async () => {
-  const appData = tempDir('ymc-appdata-');
-  const stateDir = tempDir('ymc-state-');
-  const env = { APPDATA: appData, SystemRoot: 'C:\\Windows' };
-  const linkPath = startupShortcutPath(env);
-  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
-  fs.writeFileSync(linkPath, 'lnk');
-  writeVbsFile(watchVbsPath(stateDir), 'x');
-  writeVbsFile(path.join(stateDir, 'launch.vbs'), 'y');
-  writeAutostartEnabled(stateDir, true);
-  const calls = [];
-  const fakePs = async (script) => {
-    calls.push(script);
-    if (script.includes("GetFolderPath('Desktop')")) return 'removed=C:\\Users\\x\\Desktop\\Яндекс Музыка — Customizer.lnk\r\n';
-    return 'ok';
+test('injectSource remembers the new-document script identifier so detach can remove it', async () => {
+  const sent = [];
+  const client = {
+    async send(method, params) {
+      sent.push({ method, params });
+      if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-42' };
+      return {};
+    },
   };
-  const result = await uninstallHostIntegration({ stateDir, projectRoot: 'C:\\Proj\\ymc', env, runPowerShellImpl: fakePs });
-  assert.equal(result.startup, true);
-  assert.equal(fs.existsSync(linkPath), false);
-  assert.equal(fs.existsSync(watchVbsPath(stateDir)), false);
-  assert.equal(fs.existsSync(path.join(stateDir, 'launch.vbs')), false);
-  assert.equal(readAutostartEnabled(stateDir), false);
-  assert.deepEqual(result.shortcuts, ['C:\\Users\\x\\Desktop\\Яндекс Музыка — Customizer.lnk']);
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].includes('GetFolderPath'));
-  assert.equal(fs.existsSync(watchVbsPath(stateDir)), false);
-  fs.rmSync(appData, { recursive: true, force: true });
-  fs.rmSync(stateDir, { recursive: true, force: true });
+  await injectSource(client, 'window.__YMC_LOADED__ = true;');
+  assert.equal(client.injectedScriptId, 'script-42');
+  assert.deepEqual(sent.map((m) => m.method), ['Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate']);
+  assert.equal(sent[1].params.source, 'window.__YMC_LOADED__ = true;');
 });

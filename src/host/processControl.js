@@ -154,6 +154,19 @@ export function launchApp({ exePath, port, profile = null }, { spawnImpl = spawn
   return child;
 }
 
+/**
+ * Starts Yandex Music without CDP/debug arguments (detached so it outlives the host).
+ * Used when the user removes Customizer from Yandex Music: the instrumented instance is
+ * closed and replaced with a normal one.
+ */
+export function launchPlainApp({ exePath }, { spawnImpl = spawn } = {}) {
+  const child = spawnImpl(exePath, [], { stdio: 'ignore', detached: true, windowsHide: false });
+  // A failed spawn must never crash the host with an unhandled 'error' event.
+  child.once('error', () => {});
+  child.unref();
+  return child;
+}
+
 export function focusExisting({ exePath, profile = null }) {
   const args = profile ? [`--user-data-dir=${profile}`] : [];
   const child = spawn(exePath, args, { stdio: 'ignore', detached: true, windowsHide: false });

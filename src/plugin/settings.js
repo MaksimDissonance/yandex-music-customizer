@@ -19,7 +19,6 @@ import {
 
 export const SETTINGS_KEY = 'ymc.settings.v1';
 export const HOST_COMMAND_KEY = 'ymc.hostCommand.v1';
-export const HOST_REPLY_KEY = 'ymc.hostReply.v1';
 export const SETTINGS_VERSION = 1;
 export const MAX_HIDE_ENTRIES = 200;
 export const MAX_TRACK_BACKGROUNDS = 200;

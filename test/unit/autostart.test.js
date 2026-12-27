@@ -27,7 +27,7 @@ test('autostart setting is on by default, can be disabled in the View tab and pe
   const toggle = root.querySelector('input[data-general="autostart"]');
   assert.ok(toggle);
   assert.equal(toggle.checked, true);
-  assert.ok(root.querySelector('[data-action="uninstall-customizer"]'));
+  assert.ok(root.querySelector('[data-action="detach-customizer"]'));
 
   toggle.checked = false;
   toggle.dispatchEvent(new env.win.Event('change', { bubbles: true }));
@@ -53,7 +53,7 @@ test('autostart setting is on by default, can be disabled in the View tab and pe
   app2.destroy();
 });
 
-test('"Убрать Customizer насовсем" sends the host uninstall command and disables autostart', async () => {
+test('"Убрать Customizer из Яндекс Музыки" is reversible: sends the host detach command and disables autostart', async () => {
   const storage = createTestEnv().storage;
   const env = createTestEnv({ storage });
   const app = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
@@ -61,22 +61,34 @@ test('"Убрать Customizer насовсем" sends the host uninstall comman
   pressKey(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
   const root = shadowOf(app);
   root.querySelector('[data-action="tab"][data-tab="view"]').click();
-  root.querySelector('[data-action="uninstall-customizer"]').click();
+  const button = root.querySelector('[data-action="detach-customizer"]');
+  assert.ok(button);
+  assert.match(button.textContent, /Убрать Customizer из Яндекс Музыки/);
+  button.click();
 
   const state = app.getViewState();
   assert.equal(state.general.autostart, false);
-  assert.match(state.message.text, /Customizer убран/);
+  assert.match(state.message.text, /убирается из Яндекс Музыки/);
+  assert.match(state.message.text, /Запустить снова/);
   const command = JSON.parse(storage.getItem(HOST_COMMAND_KEY));
-  assert.equal(command.cmd, 'uninstall');
+  assert.equal(command.cmd, 'detach');
   assert.equal(typeof command.at, 'number');
   assert.equal(JSON.parse(storage.getItem(SETTINGS_KEY)).general.autostart, false);
   assert.equal(shadowOf(app).querySelector('input[data-general="autostart"]').checked, false);
+
+  // The detach command is consumed once: a fresh plugin instance clears it on init so the
+  // host does not detach again when the user relaunches Customizer later.
+  const app2 = new Customizer({ ...env.deps, readTrack: () => null, fetchImpl: null, trackPollMs: 0 });
+  await app2.init();
+  assert.equal(storage.getItem(HOST_COMMAND_KEY), null);
+  assert.equal(app2.getViewState().general.autostart, false);
   app.destroy();
+  app2.destroy();
 });
 
 function makeCliDeps(dir, overrides = {}) {
   const logs = [];
-  const calls = { focus: [], close: [], count: [], launch: 0, supervise: [] };
+  const calls = { focus: [], close: [], count: [], launch: 0, launchPlain: [], supervise: [] };
   const logger = {
     log: (m) => logs.push(String(m)),
     error: (m) => logs.push(`ERROR ${m}`),
@@ -95,6 +107,7 @@ function makeCliDeps(dir, overrides = {}) {
     countRunningInstances: async (opts) => { calls.count.push(opts); return 0; },
     getFreePort: async () => 9333,
     launchApp: () => { calls.launch += 1; return fakeChild; },
+    launchPlainApp: (opts) => { calls.launchPlain.push(opts); return { once() {}, unref() {} }; },
     focusExisting: (opts) => { calls.focus.push(opts); return { once() {} }; },
     supervise: async (options) => { calls.supervise.push(options); fakeChild.emit('exit', 0); return { injected: true }; },
     ...overrides,
@@ -102,10 +115,11 @@ function makeCliDeps(dir, overrides = {}) {
   return { deps, logs, calls, fakeChild };
 }
 
-test('host polls plugin settings: syncs Startup shortcut, handles uninstall command and aborts the session', async () => {
+test('host polls plugin settings: disables autostart, then detaches by restarting Music without CDP', async () => {
   const dir = tempDir();
-  const autoCalls = { write: [], sync: [], uninstall: [] };
+  const autoCalls = { write: [], sync: [] };
   const fakeClient = {
+    injectedScriptId: 'script-1',
     sent: [],
     async send(method, params) { this.sent.push({ method, params }); return {}; },
   };
@@ -113,12 +127,11 @@ test('host polls plugin settings: syncs Startup shortcut, handles uninstall comm
     autostart: {
       writeAutostartEnabled: (stateDir, enabled) => { autoCalls.write.push([stateDir, enabled]); return true; },
       syncStartupShortcut: async (opts) => { autoCalls.sync.push(opts); return { enabled: opts.enabled }; },
-      uninstallHostIntegration: async (opts) => { autoCalls.uninstall.push(opts); return {}; },
     },
     supervise: async (options) => {
       calls.supervise.push(options);
       await options.onPageSnapshot(JSON.stringify({ settings: JSON.stringify({ general: { autostart: false } }), command: null }), fakeClient);
-      await options.onPageSnapshot(JSON.stringify({ settings: JSON.stringify({ general: { autostart: false } }), command: JSON.stringify({ cmd: 'uninstall', at: 5 }) }), fakeClient);
+      await options.onPageSnapshot(JSON.stringify({ settings: JSON.stringify({ general: { autostart: false } }), command: JSON.stringify({ cmd: 'detach', at: 5 }) }), fakeClient);
       return { injected: true };
     },
   });
@@ -129,17 +142,28 @@ test('host polls plugin settings: syncs Startup shortcut, handles uninstall comm
   assert.ok(options.pollPageMs > 0, 'host polls the page for settings');
   assert.equal(typeof options.onPageSnapshot, 'function');
 
-  const stateDir = path.join(dir, 'YandexMusicCustomizer');
-  assert.deepEqual(autoCalls.write, [[stateDir, false], [stateDir, false]], 'sync once, then uninstall writes the disabled state');
-  assert.equal(autoCalls.sync.length, 1);
-  assert.equal(autoCalls.sync[0].enabled, false);
-  assert.equal(autoCalls.sync[0].stateDir, stateDir);
-  assert.equal(autoCalls.sync[0].projectRoot.length > 0, true);
-  assert.equal(autoCalls.uninstall.length, 1);
-  assert.equal(autoCalls.uninstall[0].stateDir, stateDir);
-  assert.ok(fakeClient.sent.some((m) => m.method === 'Runtime.evaluate' && m.params.expression.includes('ymc.hostCommand.v1') && m.params.expression.includes('ymc.hostReply.v1')));
+  const expectedStateDir = path.join(dir, 'YandexMusicCustomizer');
+  assert.deepEqual(autoCalls.write, [[expectedStateDir, false], [expectedStateDir, false]], 'autostart off, then detach keeps it off');
+  assert.equal(autoCalls.sync.length, 2);
+  assert.ok(autoCalls.sync.every((call) => call.enabled === false && call.stateDir === expectedStateDir));
+  assert.ok(autoCalls.sync.every((call) => call.projectRoot.length > 0));
+
+  // Detach removes the new-document injection rule, closes the instrumented Music and
+  // starts a normal Music instance (no CDP) that outlives the host.
+  const removed = fakeClient.sent.find((m) => m.method === 'Page.removeScriptToEvaluateOnNewDocument');
+  assert.deepEqual(removed.params, { identifier: 'script-1' });
+  // Only the local command cleanup runs in the page — no plugin source is evaluated again.
+  const evaluated = fakeClient.sent.filter((m) => m.method === 'Runtime.evaluate');
+  assert.equal(evaluated.length, 1);
+  assert.ok(evaluated[0].params.expression.includes("localStorage.removeItem('ymc.hostCommand.v1')"));
+  assert.ok(!evaluated[0].params.expression.includes('__YMC'));
+  assert.equal(calls.close.length, 2, 'startup check + close during detach');
+  assert.equal(calls.close[1].timeoutMs, 3000);
+  assert.deepEqual(calls.launchPlain, [{ exePath: 'C:\\Fake\\YM.exe' }]);
+
   assert.ok(logs.some((line) => /Автозапуск вместе с Яндекс Музыкой отключён/.test(line)));
-  assert.ok(logs.some((line) => /Customizer удалён/.test(line)));
+  assert.ok(logs.some((line) => /Убрать Customizer из Яндекс Музыки/.test(line)));
+  assert.ok(logs.some((line) => /Музыка перезапущена без плагина/.test(line)));
   assert.ok(logs.some((line) => /после команды из Customizer/.test(line)));
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -176,7 +200,6 @@ test('watch mode waits for Music, auto-launches it with the plugin and stops on 
       readAutostartEnabled: () => true,
       writeAutostartEnabled: () => true,
       syncStartupShortcut: async () => ({ enabled: true }),
-      uninstallHostIntegration: async () => ({}),
     },
   });
   const code = await main(['--watch', '--hidden'], deps);
@@ -197,7 +220,6 @@ test('watch mode exits immediately when autostart was disabled in the settings',
       readAutostartEnabled: () => false,
       writeAutostartEnabled: () => true,
       syncStartupShortcut: async () => ({ enabled: false }),
-      uninstallHostIntegration: async () => ({}),
     },
     isMusicRunning: async () => true,
   });

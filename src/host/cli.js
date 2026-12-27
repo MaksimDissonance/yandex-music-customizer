@@ -11,11 +11,11 @@ import {
   focusExisting,
   getFreePort,
   launchApp,
+  launchPlainApp,
 } from './processControl.js';
 import {
   readAutostartEnabled,
   syncStartupShortcut as syncStartupShortcutDefault,
-  uninstallHostIntegration,
   writeAutostartEnabled,
 } from './autostart.js';
 import { createSessionStore } from './session.js';
@@ -289,7 +289,6 @@ async function runWatch(opts, deps, ctx) {
     readAutostartEnabled,
     writeAutostartEnabled,
     syncStartupShortcut: syncStartupShortcutDefault,
-    uninstallHostIntegration,
   };
   const delay = deps.delay ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const pollMs = deps.watchPollMs ?? 1500;
@@ -378,6 +377,7 @@ async function runSession(opts, deps, ctx) {
   const countInstances = deps.countRunningInstances ?? countRunningInstances;
   const pickPort = deps.getFreePort ?? getFreePort;
   const launch = deps.launchApp ?? launchApp;
+  const launchPlain = deps.launchPlainApp ?? launchPlainApp;
   const focus = deps.focusExisting ?? focusExisting;
   const runSupervise = deps.supervise ?? supervise;
   const signalTarget = deps.signalTarget ?? process;
@@ -540,13 +540,13 @@ async function runSession(opts, deps, ctx) {
   const auto = deps.autostart ?? {
     syncStartupShortcut: syncStartupShortcutDefault,
     writeAutostartEnabled,
-    uninstallHostIntegration,
   };
   const sessionAbort = new AbortController();
   const onSignalAbort = () => sessionAbort.abort();
   signals.signal.addEventListener('abort', onSignalAbort, { once: true });
   let autostartSynced = null;
-  let uninstallHandled = false;
+  let detachHandled = false;
+  let detachPromise = null;
   const handleSnapshot = async (raw, client) => {
     let snapshot;
     try {
@@ -581,24 +581,49 @@ async function runSession(opts, deps, ctx) {
     } catch {
       command = null;
     }
-    if (command?.cmd === 'uninstall' && !uninstallHandled) {
-      uninstallHandled = true;
-      try {
-        await auto.uninstallHostIntegration({ stateDir, projectRoot: ROOT, env });
-        auto.writeAutostartEnabled?.(stateDir, false);
-        log('Customizer удалён: автозапуск и ярлыки убраны');
-      } catch (error) {
-        log(`Не удалось убрать Customizer: ${error.message}`);
-      }
-      try {
-        await client?.send?.('Runtime.evaluate', {
-          expression: `(() => { try { localStorage.removeItem('ymc.hostCommand.v1'); localStorage.setItem('ymc.hostReply.v1', JSON.stringify({ cmd: 'uninstall', ok: true, at: Date.now() })); return true; } catch { return false; } })()`,
-          returnByValue: true,
-        });
-      } catch {
-        // The page may already be closing; the integration is removed either way.
-      }
-      sessionAbort.abort();
+    if (command?.cmd === 'detach' && !detachHandled) {
+      detachHandled = true;
+      // Remove Customizer from Yandex Music: disable autostart, close the instrumented
+      // Music and start a normal one (no CDP, detached so it survives the host exit).
+      // The session waits for this promise before exiting.
+      detachPromise = (async () => {
+        log('Получена команда «Убрать Customizer из Яндекс Музыки»: перезапускаем Музыку без Customizer');
+        try {
+          auto.writeAutostartEnabled?.(stateDir, false);
+          await auto.syncStartupShortcut({ enabled: false, stateDir, projectRoot: ROOT, env });
+          autostartSynced = false;
+        } catch (error) {
+          log(`Не удалось отключить автозапуск: ${error.message}`);
+        }
+        try {
+          if (client?.injectedScriptId) {
+            await client.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: client.injectedScriptId });
+          }
+        } catch (error) {
+          log(`Не удалось снять правило внедрения: ${error.message}`);
+        }
+        try {
+          await client?.send?.('Runtime.evaluate', {
+            expression: `(() => { try { localStorage.removeItem('ymc.hostCommand.v1'); return true; } catch { return false; } })()`,
+            returnByValue: true,
+          });
+        } catch {
+          // The page may already be unavailable; the plugin also clears stale commands on init.
+        }
+        try {
+          await closeInstances({ exePath, profileDir, timeoutMs: 3000 });
+        } catch (error) {
+          log(`Не удалось закрыть инструментированную Яндекс Музыку: ${error.message}`);
+        }
+        try {
+          await delay(400);
+          launchPlain({ exePath });
+          log('Customizer убран из Яндекс Музыки: Музыка перезапущена без плагина, автозапуск отключён');
+        } catch (error) {
+          log(`Не удалось запустить Яндекс Музыку без Customizer: ${error.message}`);
+        }
+        sessionAbort.abort();
+      })();
     }
   };
   try {
@@ -618,6 +643,9 @@ async function runSession(opts, deps, ctx) {
         || (childExited ? 'Приложение завершилось до подключения плагина' : 'Не удалось подключиться к окну Яндекс Музыки');
       throw new Error(reason);
     }
+    // A detach command closes Music and launches a normal instance; wait until the
+    // replacement process has been started before finishing the session.
+    if (detachPromise) await detachPromise;
     if (signals.signal.aborted) {
       log('Хост остановлен по сигналу; Яндекс Музыка оставлена запущенной');
       return 0;

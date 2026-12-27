@@ -618,8 +618,8 @@ function viewTab(s) {
       ${toggleRow({ dataAttr: 'data-general', key: 'autostart', label: 'Запускать Customizer автоматически', sub: 'Подключается сам при любом запуске Яндекс Музыки', checked: s.general?.autostart !== false })}
       <p class="hint" style="margin-top:9px">Фоновый наблюдатель в автозагрузке Windows ждёт запуск Яндекс Музыки и подключает плагин. Выключи, если хочешь запускать Customizer только ярлыком «Яндекс Музыка — Customizer».</p>
       <div class="danger-zone">
-        <button type="button" class="btn btn-danger btn-sm btn-block" data-action="uninstall-customizer">Убрать Customizer насовсем</button>
-        <p class="hint" style="margin-top:7px">Удалит автозапуск, ярлыки и лаунчеры. Текущее окно продолжит работать до закрытия; папку проекта можно затем удалить вручную.</p>
+        <button type="button" class="btn btn-outline btn-sm btn-block" data-action="detach-customizer">Убрать Customizer из Яндекс Музыки</button>
+        <p class="hint" style="margin-top:7px">Закроет инструментированную Музыку и откроет её заново в исходном виде, автозапуск отключится. Ярлыки останутся на месте — запустить Customizer снова можно в любой момент ярлыком «Яндекс Музыка — Customizer» или включив автозапуск.</p>
       </div>
     </div>`;
 }
@@ -816,7 +816,7 @@ export function createUi(app) {
         break;
       }
       case 'surface-delete': app.removeSurface(target.dataset.surfaceId || currentEditorId(target)); break;
-      case 'uninstall-customizer': app.requestUninstall(); break;
+      case 'detach-customizer': app.detachFromMusic(); break;
       case 'surface-editor-close': app.closeSurfaceEditor(); break;
       case 'surface-reset': app.resetSurface(currentEditorId(target)); break;
       case 'surface-remove-image': app.removeSurfaceImage(currentEditorId(target)); break;
