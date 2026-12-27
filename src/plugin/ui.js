@@ -612,6 +612,15 @@ function viewTab(s) {
         <input class="hex-input" type="text" data-ui-accent-hex value="${esc(accentValue)}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Акцент панели: hex">
       </div>
       <p class="hint" style="margin-top:9px">Перекрашивает кнопки, переключатели, активные карточки и точку у буквы D.</p>
+    </div>
+    <div class="section">
+      <h3 class="section-title">Запуск вместе с Яндекс Музыкой</h3>
+      ${toggleRow({ dataAttr: 'data-general', key: 'autostart', label: 'Запускать Customizer автоматически', sub: 'Подключается сам при любом запуске Яндекс Музыки', checked: s.general?.autostart !== false })}
+      <p class="hint" style="margin-top:9px">Фоновый наблюдатель в автозагрузке Windows ждёт запуск Яндекс Музыки и подключает плагин. Выключи, если хочешь запускать Customizer только ярлыком «Яндекс Музыка — Customizer».</p>
+      <div class="danger-zone">
+        <button type="button" class="btn btn-danger btn-sm btn-block" data-action="uninstall-customizer">Убрать Customizer насовсем</button>
+        <p class="hint" style="margin-top:7px">Удалит автозапуск, ярлыки и лаунчеры. Текущее окно продолжит работать до закрытия; папку проекта можно затем удалить вручную.</p>
+      </div>
     </div>`;
 }
 
@@ -807,6 +816,7 @@ export function createUi(app) {
         break;
       }
       case 'surface-delete': app.removeSurface(target.dataset.surfaceId || currentEditorId(target)); break;
+      case 'uninstall-customizer': app.requestUninstall(); break;
       case 'surface-editor-close': app.closeSurfaceEditor(); break;
       case 'surface-reset': app.resetSurface(currentEditorId(target)); break;
       case 'surface-remove-image': app.removeSurfaceImage(currentEditorId(target)); break;
@@ -929,6 +939,10 @@ export function createUi(app) {
     }
     if (target.matches?.('input[data-bg]')) {
       app.setBackgroundOption({ [target.dataset.bg]: target.checked });
+      return;
+    }
+    if (target.matches?.('input[data-general]')) {
+      if (target.dataset.general === 'autostart') app.setAutostart(target.checked);
       return;
     }
     if (target.matches?.('input[data-bg-toggle]')) {

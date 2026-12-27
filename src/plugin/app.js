@@ -6,7 +6,7 @@ import {
   resolveThemeColors,
   themeCss,
 } from './theme.js';
-import { MAX_HIDE_ENTRIES, MAX_TRACK_BACKGROUNDS, createDefaultSettings, loadSettings, saveSettings } from './settings.js';
+import { HOST_COMMAND_KEY, MAX_HIDE_ENTRIES, MAX_TRACK_BACKGROUNDS, createDefaultSettings, loadSettings, saveSettings } from './settings.js';
 import {
   backgroundCss,
   createBlurredImageBlob,
@@ -234,6 +234,7 @@ export class Customizer {
       pickHint: this._pickHintText(),
       imageUrl: this.imageUrl,
       entries: this.settings.hide.entries,
+      general: this.settings.general,
       showTrigger: this.settings.ui.showTrigger,
       ui: this.settings.ui,
       uiVars: uiAppearance.vars,
@@ -349,6 +350,40 @@ export class Customizer {
     this.settings.ui.showTrigger = Boolean(value);
     this._save();
     this.ui?.render();
+  }
+
+  // ---------- Launch behavior (autostart with Yandex Music, full removal) ----------
+
+  setAutostart(value) {
+    const next = Boolean(value);
+    if (this.settings.general.autostart === next) return true;
+    this.settings.general.autostart = next;
+    this.message = {
+      type: 'success',
+      text: next
+        ? 'Автозапуск включён: Customizer будет подключаться при каждом запуске Яндекс Музыки.'
+        : 'Автозапуск отключён. Текущее окно продолжит работать, а следующая Яндекс Музыка откроется без Customizer.',
+    };
+    this._save();
+    this.ui?.render();
+    return true;
+  }
+
+  requestUninstall() {
+    this.settings.general.autostart = false;
+    try {
+      this.storage.setItem(HOST_COMMAND_KEY, JSON.stringify({ cmd: 'uninstall', at: Date.now() }));
+    } catch {
+      this._setError('Не удалось передать команду удаления.');
+      return false;
+    }
+    this.message = {
+      type: 'success',
+      text: 'Customizer убран: автозапуск и ярлыки удаляются. Текущее окно продолжит работать до закрытия; папку проекта можно удалить вручную.',
+    };
+    this._save();
+    this.ui?.render();
+    return true;
   }
 
   async resetAll() {

@@ -39,6 +39,7 @@ test('defaults match the agreed shape', () => {
   });
   assert.deepEqual(d.hide, { entries: [] });
   assert.deepEqual(d.move, { entries: [] });
+  assert.deepEqual(d.general, { autostart: true });
   assert.deepEqual(d.ui, {
     showTrigger: true,
     theme: 'clean-blue',
@@ -120,6 +121,13 @@ test('background source validates, defaults to cover per track, and migrates old
   // Old saved settings without `source` but with a global image keep using that image.
   assert.equal(normalizeSettings({ background: { meta } }).background.source, 'custom');
   assert.equal(normalizeSettings({ background: { source: 'cover', meta } }).background.source, 'cover');
+});
+
+test('general.autostart defaults to on and accepts only booleans', () => {
+  assert.equal(normalizeSettings({}).general.autostart, true);
+  assert.equal(normalizeSettings({ general: { autostart: false } }).general.autostart, false);
+  assert.equal(normalizeSettings({ general: { autostart: 'no' } }).general.autostart, true);
+  assert.equal(normalizeSettings({ general: 'bad' }).general.autostart, true);
 });
 
 test('decor fields are validated and clamped for app background and surfaces', () => {

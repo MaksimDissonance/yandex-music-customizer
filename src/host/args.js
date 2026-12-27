@@ -6,6 +6,7 @@ export const DEFAULT_ARGS = Object.freeze({
   noRestart: false,
   stateDir: null,
   hidden: false,
+  watch: false,
   timeout: 30000,
   help: false,
 });
@@ -22,7 +23,7 @@ function parseInteger(value, flag, min, max) {
 }
 
 const VALUE_FLAGS = new Set(['--profile', '--port', '--app', '--attach', '--state-dir', '--timeout']);
-const BOOL_FLAGS = new Set(['--no-restart', '--hidden', '--help', '-h']);
+const BOOL_FLAGS = new Set(['--no-restart', '--hidden', '--watch', '--help', '-h']);
 
 export function parseArgs(argv = []) {
   const opts = { ...DEFAULT_ARGS };
@@ -41,6 +42,7 @@ export function parseArgs(argv = []) {
       if (inline !== null) throw new Error(`Флаг ${flag} не принимает значение`);
       if (flag === '--no-restart') opts.noRestart = true;
       else if (flag === '--hidden') opts.hidden = true;
+      else if (flag === '--watch') opts.watch = true;
       else opts.help = true;
       continue;
     }

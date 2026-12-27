@@ -1338,6 +1338,7 @@ svg { display: block; flex: none; }
 .decor-color-label { font-size: 11.5px; font-weight: 650; color: var(--u-muted); margin-right: 1px; }
 .swatches-inline { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .swatch-sm { width: 22px; height: 22px; }
+.danger-zone { margin-top: 13px; padding-top: 12px; border-top: 1px dashed var(--u-border); }
 
 /* ---------- Move elements ---------- */
 

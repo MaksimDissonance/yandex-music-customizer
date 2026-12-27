@@ -5,30 +5,21 @@ import { buildPlugin } from './build.mjs';
 import { findYandexMusic } from '../src/host/appLocator.js';
 import { runPowerShell } from '../src/host/processControl.js';
 import { defaultStateDir } from '../src/host/cli.js';
+import {
+  buildVbs,
+  writeVbsFile,
+  syncStartupShortcut,
+  writeAutostartEnabled,
+  watchVbsPath,
+} from '../src/host/autostart.js';
+
+export { buildVbs } from '../src/host/autostart.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SHORTCUT_NAME = 'Яндекс Музыка — Customizer.lnk';
 
 function b64(value) {
   return Buffer.from(String(value ?? ''), 'utf8').toString('base64');
-}
-
-function vbsQuote(value) {
-  return `"${String(value).replace(/"/g, '""')}"`;
-}
-
-/**
- * Builds a hidden WSH launcher: wscript.exe runs this VBS with no console window,
- * and the VBS starts Node with the host CLI in hidden mode.
- */
-export function buildVbs({ nodeExe, cliJs, projectRoot }) {
-  const command = `${vbsQuote(nodeExe)} ${vbsQuote(cliJs)} --hidden`;
-  return [
-    'Set sh = CreateObject("WScript.Shell")',
-    `sh.CurrentDirectory = ${vbsQuote(projectRoot)}`,
-    `sh.Run ${vbsQuote(command)}, 0, False`,
-    '',
-  ].join('\r\n');
 }
 
 function buildPowerShell({ mode, name, vbsPath, projectRoot, iconPath, description }) {
@@ -79,8 +70,8 @@ export async function installShortcut({ projectRoot = PROJECT_ROOT, env = proces
   fs.mkdirSync(stateDir, { recursive: true });
   const vbsPath = path.join(stateDir, 'launch.vbs');
   const cliJs = path.join(projectRoot, 'src', 'host', 'cli.js');
-  const vbs = buildVbs({ nodeExe: process.execPath, cliJs, projectRoot });
-  fs.writeFileSync(vbsPath, Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(vbs, 'utf16le')]));
+  const vbs = buildVbs({ nodeExe: process.execPath, cliJs, projectRoot, args: '--hidden' });
+  writeVbsFile(vbsPath, vbs);
 
   const iconPath = path.join(ym.dir, 'resources', 'assets', 'icon.ico');
   const output = await runPowerShell(buildPowerShell({
@@ -95,12 +86,46 @@ export async function installShortcut({ projectRoot = PROJECT_ROOT, env = proces
   consoleImpl.log(`Launcher VBS: ${vbsPath}`);
   for (const line of created) consoleImpl.log(`Ярлык создан: ${line.slice('created='.length)}`);
   if (created.length === 0) throw new Error('Не удалось создать ярлыки (папки рабочего стола и меню «Пуск» не найдены).');
-  return { vbsPath, shortcuts: created.map((line) => line.slice('created='.length)) };
+
+  // Autostart with Yandex Music is on by default: a Startup shortcut launches the hidden watcher.
+  const autostart = await syncStartupShortcut({
+    enabled: true,
+    stateDir,
+    projectRoot,
+    env,
+    iconPath,
+    runPowerShellImpl: runPowerShell,
+  });
+  writeAutostartEnabled(stateDir, true);
+  consoleImpl.log(`Автозапуск с Яндекс Музыкой включён: ${autostart.shortcutPath}`);
+  return {
+    vbsPath,
+    shortcuts: created.map((line) => line.slice('created='.length)),
+    autostartShortcut: autostart.shortcutPath,
+    watchVbs: autostart.vbsPath,
+  };
 }
 
 export async function uninstallShortcut({ env = process.env, consoleImpl = console } = {}) {
   const stateDir = defaultStateDir(env);
   const vbsPath = path.join(stateDir, 'launch.vbs');
+  // Remove the Startup autostart shortcut first, then the visible shortcuts and launchers.
+  try {
+    const auto = await syncStartupShortcut({ enabled: false, stateDir, projectRoot: PROJECT_ROOT, env, runPowerShellImpl: runPowerShell });
+    if (auto.removed) consoleImpl.log(`Автозапуск удалён: ${auto.shortcutPath}`);
+  } catch (error) {
+    consoleImpl.log(`Не удалось удалить автозапуск: ${error.message}`);
+  }
+  const watchVbs = watchVbsPath(stateDir);
+  if (fs.existsSync(watchVbs)) {
+    try {
+      fs.unlinkSync(watchVbs);
+      consoleImpl.log(`Удалено: ${watchVbs}`);
+    } catch {
+      // ignore
+    }
+  }
+  writeAutostartEnabled(stateDir, false);
   const output = await runPowerShell(buildPowerShell({
     mode: 'uninstall',
     name: SHORTCUT_NAME,

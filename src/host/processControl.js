@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import net from 'node:net';
+import path from 'node:path';
 
 export function buildLaunchArgs({ port, profile = null }) {
   const args = [
@@ -109,6 +110,35 @@ Write-Output ("count=" + $items.Count)
 export async function countRunningInstances({ exePath, profileDir = null }) {
   const output = await runPowerShell(buildCountScript({ exePath, profileDir }), { timeoutMs: 12000 });
   return Number((/count=(\d+)/.exec(output) ?? [])[1] ?? 0);
+}
+
+/**
+ * Fast watchdog probe: `tasklist` with an image-name filter takes ~50-70 ms and avoids
+ * spawning a full PowerShell/CIM query every poll while the watcher waits for Music.
+ * Returns null when tasklist is unavailable so callers can fall back to PowerShell.
+ */
+export function countImageInstances(exePath, { execFileImpl = execFile } = {}) {
+  const base = path.win32.basename(String(exePath || ''));
+  if (!base) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      execFileImpl(
+        'tasklist.exe',
+        ['/FI', `IMAGENAME eq ${base}`, '/FO', 'CSV', '/NH'],
+        { windowsHide: true, maxBuffer: 1024 * 1024, timeout: 5000 },
+        (error, stdout) => {
+          if (error) {
+            resolve(null);
+            return;
+          }
+          const lines = String(stdout ?? '').split(/\r?\n/).filter((line) => /^\s*"/.test(line));
+          resolve(lines.length);
+        },
+      );
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 export function launchApp({ exePath, port, profile = null }, { spawnImpl = spawn } = {}) {

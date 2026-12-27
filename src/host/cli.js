@@ -6,11 +6,18 @@ import { parseArgs } from './args.js';
 import { findYandexMusic } from './appLocator.js';
 import {
   closeRunningInstances,
+  countImageInstances,
   countRunningInstances,
   focusExisting,
   getFreePort,
   launchApp,
 } from './processControl.js';
+import {
+  readAutostartEnabled,
+  syncStartupShortcut as syncStartupShortcutDefault,
+  uninstallHostIntegration,
+  writeAutostartEnabled,
+} from './autostart.js';
 import { createSessionStore } from './session.js';
 import { createLogger } from './log.js';
 import { connectCdp, injectSource, waitForPageTarget } from './cdp.js';
@@ -43,9 +50,12 @@ export function helpText() {
   --state-dir <dir>  папка для session.json и host.log (по умолчанию %LOCALAPPDATA%\\YandexMusicCustomizer)
   --timeout <ms>     сколько ждать появления окна/CDP (по умолчанию 30000)
   --hidden           скрытый запуск из ярлыка: фатальные ошибки показывать окном Windows
+  --watch            фоновый наблюдатель: подключает Customizer при каждом запуске Яндекс Музыки
   --help, -h         показать эту справку
 
-Горячая клавиша внутри приложения: Ctrl+Shift+Y. Выход из Яндекс Музыки завершает хост.
+Горячая клавиша внутри приложения: Ctrl+Shift+Y. В обычном режиме выход из Яндекс Музыки
+завершает хост; в режиме --watch он ждёт следующего запуска Музыки. Автозапуск можно
+отключить в настройках Customizer (вкладка «Вид»).
 `;
 }
 
@@ -87,6 +97,8 @@ function stopSignals(log, target = process) {
  * target or connection changes while the app is still running, it reconnects and
  * injects again. A new document also receives the script through Page.addScript...
  */
+const PAGE_STATE_EXPRESSION = `JSON.stringify({ settings: localStorage.getItem('ymc.settings.v1'), command: localStorage.getItem('ymc.hostCommand.v1') })`;
+
 export async function supervise({
   port,
   source,
@@ -96,6 +108,8 @@ export async function supervise({
   pollMs = 250,
   abortSignal,
   stopWhenTargetMissing = false,
+  pollPageMs = 0,
+  onPageSnapshot = null,
 }) {
   const isStopped = () => Boolean(abortSignal?.aborted) || !shouldContinue();
   let injectedOnce = false;
@@ -168,19 +182,53 @@ export async function supervise({
         throw new Error(`Не удалось внедрить плагин в страницу Яндекс Музыки: ${error.message}`);
       }
 
-      await new Promise((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          clearInterval(timer);
-          resolve();
+      // While the plugin is attached, poll its localStorage snapshot (settings + host
+      // commands) so the host can react to the autostart toggle and "remove completely".
+      let pollTimer = null;
+      if (pollPageMs > 0 && typeof onPageSnapshot === 'function') {
+        let polling = false;
+        const pollOnce = async () => {
+          if (polling || client !== current) return;
+          polling = true;
+          try {
+            const response = await current.send('Runtime.evaluate', {
+              expression: PAGE_STATE_EXPRESSION,
+              returnByValue: true,
+            });
+            if (!response?.exceptionDetails) {
+              await onPageSnapshot(response?.result?.value ?? null, current);
+            }
+          } catch {
+            // Transient CDP/page errors are ignored; the next tick retries.
+          } finally {
+            polling = false;
+          }
         };
-        const timer = setInterval(() => {
-          if (isStopped()) finish();
-        }, pollMs);
-        current.closed.then(finish);
-      });
+        pollOnce();
+        pollTimer = setInterval(pollOnce, pollPageMs);
+        pollTimer.unref?.();
+      }
+
+      try {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearInterval(timer);
+            resolve();
+          };
+          const timer = setInterval(() => {
+            if (isStopped()) finish();
+          }, pollMs);
+          current.closed.then(finish);
+        });
+      } finally {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
       if (client === current) client = null;
       if (isStopped()) break;
       log('CDP-соединение закрыто; ждём новую цель');
@@ -215,6 +263,104 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     ? path.resolve(opts.stateDir)
     : defaultStateDir(env);
   const logger = deps.logger ?? createLogger(stateDir);
+  const ctx = { env, stdout, stderr, stateDir, logger };
+  if (opts.watch) return runWatch(opts, deps, ctx);
+  return runSession(opts, deps, ctx);
+}
+
+/**
+ * Resident autostart watcher: started hidden from the Windows Startup shortcut. It waits
+ * until Yandex Music is started in any regular way, then launches it with CDP and injects
+ * the plugin (the same session flow as the customizer shortcut). Stays alive between
+ * sessions until autostart is disabled in the customizer settings.
+ */
+async function runWatch(opts, deps, ctx) {
+  const { env, stdout, stderr, stateDir, logger } = ctx;
+  const log = (message) => logger.log(message);
+  const notify = deps.notify ?? (opts.hidden ? (message) => showMessageBox(message) : null);
+  const fail = async (message, error = null, code = 2) => {
+    const full = error ? `${message}: ${error.message}` : message;
+    logger.error(full);
+    stderr.write?.(`[YMC] ${full}\n`);
+    if (notify) await notify(full);
+    return code;
+  };
+  const auto = deps.autostart ?? {
+    readAutostartEnabled,
+    writeAutostartEnabled,
+    syncStartupShortcut: syncStartupShortcutDefault,
+    uninstallHostIntegration,
+  };
+  const delay = deps.delay ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const pollMs = deps.watchPollMs ?? 1500;
+  const signalTarget = deps.signalTarget ?? process;
+  const watchAbort = new AbortController();
+  const onSignal = () => watchAbort.abort();
+  const events = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  for (const event of events) {
+    try { signalTarget.once(event, onSignal); } catch { /* ignore */ }
+  }
+  const cleanup = () => {
+    for (const event of events) {
+      try { signalTarget.removeListener(event, onSignal); } catch { /* ignore */ }
+    }
+  };
+  log('Наблюдатель запущен: Customizer подключается автоматически при запуске Яндекс Музыки');
+  try {
+    while (!watchAbort.signal.aborted) {
+      if (!auto.readAutostartEnabled(stateDir)) {
+        log('Автозапуск отключён в настройках Customizer — наблюдатель завершает работу');
+        return 0;
+      }
+      let exeInfo = null;
+      try {
+        exeInfo = opts.app ? { exePath: path.resolve(opts.app) } : (deps.findYandexMusic ?? findYandexMusic)({ env });
+      } catch (error) {
+        log(`Наблюдатель: Яндекс Музыка не найдена (${error.message})`);
+        exeInfo = null;
+      }
+      if (!exeInfo) {
+        await delay(pollMs);
+        continue;
+      }
+      const store = deps.sessionStore ?? createSessionStore(stateDir);
+      const existing = store.read();
+      if (existing) {
+        const status = await store.inspect(existing);
+        if (status.state === 'ready' || status.state === 'starting') {
+          await delay(pollMs);
+          continue;
+        }
+      }
+      let running = false;
+      try {
+        if (deps.isMusicRunning) {
+          running = Boolean(await deps.isMusicRunning({ exePath: exeInfo.exePath }));
+        } else {
+          const quick = await countImageInstances(exeInfo.exePath);
+          running = quick === null
+            ? (await (deps.countRunningInstances ?? countRunningInstances)({ exePath: exeInfo.exePath, profile: null })) > 0
+            : quick > 0;
+        }
+      } catch {
+        running = false;
+      }
+      if (!running) {
+        await delay(pollMs);
+        continue;
+      }
+      log('Обнаружен запуск Яндекс Музыки — подключаем Customizer');
+      await runSession({ ...opts, watch: false }, deps, ctx);
+      await delay(deps.watchAfterSessionMs ?? 300);
+    }
+    return 0;
+  } finally {
+    cleanup();
+  }
+}
+
+async function runSession(opts, deps, ctx) {
+  const { env, stdout, stderr, stateDir, logger } = ctx;
   const log = (message) => logger.log(message);
   const notify = deps.notify ?? (opts.hidden ? (message) => showMessageBox(message) : null);
 
@@ -388,15 +534,84 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 
   const signals = stopSignals(log, signalTarget);
+  // Autostart integration only makes sense for the real profile. Tests use --profile or a
+  // custom --state-dir and must never touch the user's Startup folder.
+  const monitorEnabled = !profileDir && !opts.attach && !deps.disableAutostartSync;
+  const auto = deps.autostart ?? {
+    syncStartupShortcut: syncStartupShortcutDefault,
+    writeAutostartEnabled,
+    uninstallHostIntegration,
+  };
+  const sessionAbort = new AbortController();
+  const onSignalAbort = () => sessionAbort.abort();
+  signals.signal.addEventListener('abort', onSignalAbort, { once: true });
+  let autostartSynced = null;
+  let uninstallHandled = false;
+  const handleSnapshot = async (raw, client) => {
+    let snapshot;
+    try {
+      snapshot = raw ? JSON.parse(raw) : null;
+    } catch {
+      return;
+    }
+    if (!snapshot) return;
+    let settings = null;
+    try {
+      settings = snapshot.settings ? JSON.parse(snapshot.settings) : null;
+    } catch {
+      settings = null;
+    }
+    if (settings) {
+      const enabled = settings.general?.autostart !== false;
+      if (autostartSynced !== enabled) {
+        autostartSynced = enabled;
+        try {
+          auto.writeAutostartEnabled?.(stateDir, enabled);
+          const iconPath = exeInfo?.dir ? path.join(exeInfo.dir, 'resources', 'assets', 'icon.ico') : '';
+          await auto.syncStartupShortcut({ enabled, stateDir, projectRoot: ROOT, env, iconPath });
+          log(enabled ? 'Автозапуск вместе с Яндекс Музыкой включён' : 'Автозапуск вместе с Яндекс Музыкой отключён');
+        } catch (error) {
+          log(`Не удалось обновить автозапуск: ${error.message}`);
+        }
+      }
+    }
+    let command = null;
+    try {
+      command = snapshot.command ? JSON.parse(snapshot.command) : null;
+    } catch {
+      command = null;
+    }
+    if (command?.cmd === 'uninstall' && !uninstallHandled) {
+      uninstallHandled = true;
+      try {
+        await auto.uninstallHostIntegration({ stateDir, projectRoot: ROOT, env });
+        auto.writeAutostartEnabled?.(stateDir, false);
+        log('Customizer удалён: автозапуск и ярлыки убраны');
+      } catch (error) {
+        log(`Не удалось убрать Customizer: ${error.message}`);
+      }
+      try {
+        await client?.send?.('Runtime.evaluate', {
+          expression: `(() => { try { localStorage.removeItem('ymc.hostCommand.v1'); localStorage.setItem('ymc.hostReply.v1', JSON.stringify({ cmd: 'uninstall', ok: true, at: Date.now() })); return true; } catch { return false; } })()`,
+          returnByValue: true,
+        });
+      } catch {
+        // The page may already be closing; the integration is removed either way.
+      }
+      sessionAbort.abort();
+    }
+  };
   try {
     const result = await runSupervise({
       port,
       source,
       log,
-      shouldContinue: () => !childExited && !signals.signal.aborted,
+      shouldContinue: () => !childExited && !signals.signal.aborted && !sessionAbort.signal.aborted,
       timeoutMs: opts.timeout,
       pollMs: 250,
-      abortSignal: signals.signal,
+      abortSignal: sessionAbort.signal,
+      pollPageMs: monitorEnabled ? (deps.pollPageMs ?? 1200) : 0,
+      onPageSnapshot: monitorEnabled ? handleSnapshot : null,
     });
     if (!result.injected) {
       const reason = childError?.message
@@ -405,6 +620,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     }
     if (signals.signal.aborted) {
       log('Хост остановлен по сигналу; Яндекс Музыка оставлена запущенной');
+      return 0;
+    }
+    if (sessionAbort.signal.aborted) {
+      log('Хост остановлен после команды из Customizer; Яндекс Музыка оставлена запущенной');
       return 0;
     }
     const exit = await Promise.race([exitPromise, delay(2000).then(() => ({ timeout: true }))]);
@@ -430,6 +649,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (notify) await notify(`Не удалось запустить Customizer: ${error.message}`);
     return 2;
   } finally {
+    try { signals.signal.removeEventListener('abort', onSignalAbort); } catch { /* ignore */ }
     signals.cleanup();
     releaseLock();
   }

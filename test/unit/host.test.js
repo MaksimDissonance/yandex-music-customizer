@@ -5,11 +5,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from '../../src/host/args.js';
 import { findYandexMusic } from '../../src/host/appLocator.js';
-import { buildLaunchArgs, launchApp } from '../../src/host/processControl.js';
+import { buildLaunchArgs, launchApp, countImageInstances } from '../../src/host/processControl.js';
 import { createSessionStore, isProcessAlive } from '../../src/host/session.js';
 import { createLogger } from '../../src/host/log.js';
 import { fetchPageTarget, waitForPageTarget, connectCdp, injectSource } from '../../src/host/cdp.js';
 import { buildVbs } from '../../scripts/install-shortcut.mjs';
+import {
+  STARTUP_SHORTCUT_NAME,
+  autostartStatePath,
+  buildVbs as buildVbsFromAutostart,
+  readAutostartEnabled,
+  startupShortcutPath,
+  syncStartupShortcut,
+  uninstallHostIntegration,
+  watchVbsPath,
+  writeAutostartEnabled,
+  writeVbsFile,
+} from '../../src/host/autostart.js';
 
 function tempDir(prefix = 'ymc-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -24,9 +36,12 @@ test('parseArgs returns defaults and parses every flag', () => {
     noRestart: false,
     stateDir: null,
     hidden: false,
+    watch: false,
     timeout: 30000,
     help: false,
   });
+  assert.equal(parseArgs(['--watch', '--hidden']).watch, true);
+  assert.equal(parseArgs(['--watch', '--hidden']).hidden, true);
 
   const opts = parseArgs([
     '--profile', 'C:\\Temp\\ym profile',
@@ -335,4 +350,115 @@ test('injectSource enables Page, registers the new-document script and evaluates
   assert.equal(FakeWebSocket.last.sent[1].params.source, 'window.__YMC_LOADED__ = true;');
   assert.equal(FakeWebSocket.last.sent[2].params.expression, 'window.__YMC_LOADED__ = true;');
   client.close();
+});
+
+test('countImageInstances uses a fast filtered tasklist query and tolerates failures', async () => {
+  const calls = [];
+  const fakeExec = (cmd, args, opts, cb) => {
+    calls.push({ cmd, args, opts });
+    cb(null, '"Яндекс Музыка.exe","1","Console","1","10 КБ"\r\n"Яндекс Музыка.exe","2","Console","1","10 КБ"\r\n', '');
+  };
+  assert.equal(await countImageInstances('C:\\YM\\Яндекс Музыка.exe', { execFileImpl: fakeExec }), 2);
+  assert.equal(calls[0].cmd, 'tasklist.exe');
+  assert.deepEqual(calls[0].args, ['/FI', 'IMAGENAME eq Яндекс Музыка.exe', '/FO', 'CSV', '/NH']);
+  assert.equal(calls[0].opts.windowsHide, true);
+
+  const none = (cmd, args, opts, cb) => cb(null, 'INFO: No tasks are running which match the specified criteria.\r\n', '');
+  assert.equal(await countImageInstances('C:\\YM\\Яндекс Музыка.exe', { execFileImpl: none }), 0);
+
+  const broken = (cmd, args, opts, cb) => cb(new Error('tasklist missing'), '', '');
+  assert.equal(await countImageInstances('C:\\YM\\Яндекс Музыка.exe', { execFileImpl: broken }), null);
+  assert.equal(await countImageInstances('', { execFileImpl: broken }), null);
+});
+
+test('buildVbs produces a watch variant with extra CLI flags', () => {
+  const root = 'C:\\App\\Music';
+  const hidden = buildVbsFromAutostart({ nodeExe: 'C:\\node.exe', cliJs: `${root}\\cli.js`, projectRoot: root, args: '--hidden' });
+  assert.ok(hidden.includes('cli.js"" --hidden", 0, False'));
+  const watch = buildVbsFromAutostart({ nodeExe: 'C:\\node.exe', cliJs: `${root}\\cli.js`, projectRoot: root, args: '--watch --hidden' });
+  assert.ok(watch.includes('cli.js"" --watch --hidden", 0, False'));
+  assert.equal(buildVbs, buildVbsFromAutostart, 'scripts/install-shortcut re-exports the shared builder');
+});
+
+test('autostart state defaults to enabled and round-trips through autostart.json', () => {
+  const dir = tempDir('ymc-autostart-');
+  assert.equal(readAutostartEnabled(dir), true, 'missing file = enabled by default');
+  assert.equal(writeAutostartEnabled(dir, false), true);
+  assert.equal(readAutostartEnabled(dir), false);
+  assert.ok(fs.existsSync(autostartStatePath(dir)));
+  fs.writeFileSync(autostartStatePath(dir), '{broken', 'utf8');
+  assert.equal(readAutostartEnabled(dir), true, 'corrupt file falls back to the default');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('syncStartupShortcut installs a hidden watch launcher in Startup and removes it when disabled', async () => {
+  const root = 'C:\\Proj\\ymc';
+  const appData = tempDir('ymc-appdata-');
+  const stateDir = tempDir('ymc-state-');
+  const env = { APPDATA: appData, SystemRoot: 'C:\\Windows' };
+  const linkPath = startupShortcutPath(env);
+  assert.ok(linkPath.endsWith(`Startup\\${STARTUP_SHORTCUT_NAME}`));
+  const scripts = [];
+  const fakePs = async (script) => { scripts.push(script); return 'created'; };
+
+  const on = await syncStartupShortcut({ enabled: true, stateDir, projectRoot: root, env, nodeExe: 'C:\\node\\node.exe', iconPath: 'C:\\YM\\icon.ico', runPowerShellImpl: fakePs });
+  assert.equal(on.enabled, true);
+  assert.equal(on.shortcutPath, linkPath);
+  const vbsPath = watchVbsPath(stateDir);
+  assert.equal(on.vbsPath, vbsPath);
+  const vbsBytes = fs.readFileSync(vbsPath);
+  assert.deepEqual([...vbsBytes.subarray(0, 2)], [0xFF, 0xFE], 'UTF-16LE BOM for WSH');
+  const vbsText = vbsBytes.subarray(2).toString('utf16le');
+  assert.ok(vbsText.includes('--watch --hidden'));
+  assert.equal(scripts.length, 1);
+  const scriptText = scripts[0];
+  // Values are base64-encoded inside the PowerShell script; decode the raw strings contained in it.
+  const allB64 = [...scriptText.matchAll(/Dec\('([A-Za-z0-9+/=]+)'\)/g)].map((m) => Buffer.from(m[1], 'base64').toString('utf8'));
+  assert.ok(allB64.includes(linkPath));
+  assert.ok(allB64.some((v) => v.includes(vbsPath)));
+  assert.ok(allB64.some((v) => v === '//B //Nologo "' + vbsPath + '"'));
+  assert.ok(allB64.includes(root));
+
+  // Pre-create the link file and disable: shortcut removed, watcher flag false.
+  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+  fs.writeFileSync(linkPath, 'lnk');
+  const off = await syncStartupShortcut({ enabled: false, stateDir, projectRoot: root, env, runPowerShellImpl: fakePs });
+  assert.equal(off.enabled, false);
+  assert.equal(off.removed, true);
+  assert.equal(fs.existsSync(linkPath), false);
+  assert.equal(scripts.length, 1, 'removal does not need PowerShell');
+  const offAgain = await syncStartupShortcut({ enabled: false, stateDir, projectRoot: root, env, runPowerShellImpl: fakePs });
+  assert.equal(offAgain.removed, false);
+  fs.rmSync(appData, { recursive: true, force: true });
+  fs.rmSync(stateDir, { recursive: true, force: true });
+});
+
+test('uninstallHostIntegration removes Startup link, launchers and visible shortcuts', async () => {
+  const appData = tempDir('ymc-appdata-');
+  const stateDir = tempDir('ymc-state-');
+  const env = { APPDATA: appData, SystemRoot: 'C:\\Windows' };
+  const linkPath = startupShortcutPath(env);
+  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+  fs.writeFileSync(linkPath, 'lnk');
+  writeVbsFile(watchVbsPath(stateDir), 'x');
+  writeVbsFile(path.join(stateDir, 'launch.vbs'), 'y');
+  writeAutostartEnabled(stateDir, true);
+  const calls = [];
+  const fakePs = async (script) => {
+    calls.push(script);
+    if (script.includes("GetFolderPath('Desktop')")) return 'removed=C:\\Users\\x\\Desktop\\Яндекс Музыка — Customizer.lnk\r\n';
+    return 'ok';
+  };
+  const result = await uninstallHostIntegration({ stateDir, projectRoot: 'C:\\Proj\\ymc', env, runPowerShellImpl: fakePs });
+  assert.equal(result.startup, true);
+  assert.equal(fs.existsSync(linkPath), false);
+  assert.equal(fs.existsSync(watchVbsPath(stateDir)), false);
+  assert.equal(fs.existsSync(path.join(stateDir, 'launch.vbs')), false);
+  assert.equal(readAutostartEnabled(stateDir), false);
+  assert.deepEqual(result.shortcuts, ['C:\\Users\\x\\Desktop\\Яндекс Музыка — Customizer.lnk']);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes('GetFolderPath'));
+  assert.equal(fs.existsSync(watchVbsPath(stateDir)), false);
+  fs.rmSync(appData, { recursive: true, force: true });
+  fs.rmSync(stateDir, { recursive: true, force: true });
 });

@@ -18,6 +18,8 @@ import {
 } from './patterns.js';
 
 export const SETTINGS_KEY = 'ymc.settings.v1';
+export const HOST_COMMAND_KEY = 'ymc.hostCommand.v1';
+export const HOST_REPLY_KEY = 'ymc.hostReply.v1';
 export const SETTINGS_VERSION = 1;
 export const MAX_HIDE_ENTRIES = 200;
 export const MAX_TRACK_BACKGROUNDS = 200;
@@ -61,6 +63,7 @@ export function createDefaultSettings() {
     },
     hide: { entries: [] },
     move: { entries: [] },
+    general: { autostart: true },
     ui: {
       showTrigger: true,
       theme: 'clean-blue',
@@ -283,6 +286,10 @@ export function normalizeSettings(raw) {
   // Moved elements
   const rawMove = isObject(raw.move) ? raw.move : {};
   defaults.move.entries = normalizeMoveEntries(rawMove.entries);
+
+  // General launch behavior
+  const rawGeneral = isObject(raw.general) ? raw.general : {};
+  defaults.general.autostart = normalizeBool(rawGeneral.autostart, defaults.general.autostart);
 
   // UI appearance (customizer panel itself, independent from the Yandex Music theme)
   const rawUi = isObject(raw.ui) ? raw.ui : {};
