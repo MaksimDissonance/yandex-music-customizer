@@ -94,6 +94,7 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
   const vibeRules = [];
   const keyframes = new Map();
   let hasVibeColumn = false;
+  let hasFullscreenSurface = false;
   for (const surface of surfaces) {
     if (!surface || surface.enabled === false) continue;
     const selector = String(surface.selector ?? '').trim();
@@ -128,6 +129,7 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
       decl += `animation:${decor.animationName} 20s ease-in-out infinite alternate!important;`;
     }
     rules.push(`:root:root:root ${selector}{${decl}}`);
+    if (/FullscreenPlayerDesktop_root/.test(selector)) hasFullscreenSurface = true;
 
     if (/Content_main|VibePage_root|MainPage_vibeWidgetContainer/.test(selector)) {
       // On the Vibe home layout the main column starts below a 20px top strip and the
@@ -158,6 +160,12 @@ export function surfacesCss(surfaces, runtime = new Map(), doc = globalThis.docu
     css += '\n:root:root:root [class*="VibeWidgetAnimation_root"]{display:none!important;}';
   }
   if (keyframes.size) css += `\n${[...keyframes.values()].join('\n')}`;
+  if (hasFullscreenSurface) {
+    // The lyrics mode's fixed-color bottom fade shows as a grey band over a custom player
+    // background; hide the band and fade the lyrics content out with a mask instead.
+    css += '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'
+      + '\n:root:root:root [class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}';
+  }
   return css;
 }
 

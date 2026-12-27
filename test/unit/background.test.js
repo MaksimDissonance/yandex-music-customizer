@@ -153,6 +153,8 @@ test('backgroundCss builds fullscreen rules with fit, dim and blurred variant', 
   assert.ok(css.includes('--ymc-bg-size:cover'));
   assert.ok(css.includes('--ymc-bg-effective:var(--ymc-bg-image)'));
   assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"]'));
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'), 'the lyrics mode bottom fade must not paint a grey band over the cover');
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}'), 'lyrics fade out smoothly via a mask instead of a solid band');
   assert.ok(css.includes('background-image:linear-gradient(var(--ymc-bg-dim),var(--ymc-bg-dim)),var(--ymc-bg-effective)!important'));
   assert.ok(!css.includes('html.ymc-app-bg'));
 
@@ -187,6 +189,7 @@ test('backgroundCss app-wide mode uses backdrop and translucent tokens', () => {
   assert.ok(css.includes('--ym-background-color-primary-enabled-menu:rgba(19,28,51,0.82)!important'));
   assert.ok(css.includes('*{--player-average-color-background:rgba(19,28,51,0.55)!important;}'), 'player bar becomes translucent instead of the opaque cover color even in a dark palette');
   assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"]'), 'app-wide mode also covers the fullscreen player');
+  assert.ok(css.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'));
 
   const lightSystem = backgroundCss({
     background: bg({ showInApp: true, showInPlayer: false }),

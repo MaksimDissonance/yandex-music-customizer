@@ -146,6 +146,11 @@ test('surfacesCss renders tinted images, solid fills, transparent holes and radi
   assert.ok(css.includes('background-size:100% 100%,contain!important;'));
   assert.ok(css.includes('border-radius:12px!important;'));
 
+  const fullscreen = surfacesCss([surface({ selector: '[class*="FullscreenPlayerDesktop_root"]', color: '#112233', strength: 0 })], new Map());
+  assert.ok(fullscreen.includes('[class*="FullscreenPlayerDesktop_root"] [class*="SyncLyrics_content"]::after{display:none!important;}'), 'a custom fullscreen player background disables the lyrics bottom fade');
+  assert.ok(fullscreen.includes('mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;'), 'the lyrics content fades out via a mask instead of a grey band');
+  assert.ok(!css.includes('SyncLyrics_content'), 'other surfaces keep the app lyrics fade untouched');
+
   const fill = surfacesCss([surface({ color: '#112233', strength: 0.4 })], new Map());
   assert.ok(fill.includes('background-image:none!important;background-color:rgba(17,34,51,0.4)!important;'));
   assert.ok(!fill.includes('blob:orig'));
