@@ -38,9 +38,25 @@ test('findLauncherAnchor puts the launcher after «Коллекция» in the m
   assert.equal(launcher.element.tagName, 'LI');
   assert.equal(launcher.element.parentElement, anchor.container);
   assert.match(launcher.element.previousElementSibling.textContent, /Коллекция/);
+  assert.equal(findLauncherAnchor(env.doc).before, null, 'our own launcher is never taken as the anchor');
+  assert.equal(findLauncherAnchor(env.doc).container, anchor.container);
   const classicPin = [...env.doc.querySelectorAll('[data-test-id="PIN_ITEM"]')].find((p) => /Классика/.test(p.textContent));
   assert.ok(launcher.element.compareDocumentPosition(classicPin) & env.win.Node.DOCUMENT_POSITION_FOLLOWING, 'launcher comes before Классика in the sidebar');
   launcher.destroy();
+});
+
+test('findLauncherAnchor keeps the real next sibling when our launcher sits after «Коллекция»', () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
+  const collectionLi = [...env.doc.querySelectorAll('aside li')].find((li) => /Коллекция/.test(li.textContent));
+  const extra = env.doc.createElement('li');
+  extra.textContent = 'Дополнительный пункт';
+  collectionLi.after(extra);
+  const launcher = createSidebarLauncher({ doc: env.doc });
+  assert.equal(launcher.element.nextElementSibling, extra);
+  const again = findLauncherAnchor(env.doc);
+  assert.equal(again.before, extra, 'anchor is the next real nav item, not the launcher itself');
+  launcher.destroy();
+  assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), null);
 });
 
 test('findLauncherAnchor falls back to the pinned list (above Классика / first pin), then null', () => {
@@ -76,8 +92,10 @@ test('init mounts a nav-style "Dissonance" button after «Коллекция» w
   const classicPin = env.doc.querySelector('[data-test-id="PIN_ITEM"]');
   assert.ok(launcher.compareDocumentPosition(classicPin) & env.win.Node.DOCUMENT_POSITION_FOLLOWING, 'sits above Классика in the sidebar');
   assert.equal(launcher.getAttribute('role'), 'listitem');
+  assert.ok(launcher.classList.contains('is-nav'), 'main-nav placement class');
   assert.match(LAUNCHER_CSS, /height:48px/, 'same height as the app nav items');
   assert.match(LAUNCHER_CSS, /padding:12px 24px 12px 12px/, 'same padding/box as the app nav items');
+  assert.match(LAUNCHER_CSS, /\[data-ymc-launcher\]\.is-nav\{margin-top:12px;margin-bottom:-8px;\}/, 'centered between «Коллекция» and «Классика» (16 px above and 16 px below)');
 
   const button = launcher.querySelector('.ymc-launcher-btn');
   assert.ok(button);
@@ -148,7 +166,7 @@ test('sidebar launcher can be removed independently and the observer cleans up',
   assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), null);
 });
 
-test('floating D tab is nudged away when its centered position would cover the sidebar launcher', async () => {
+test('floating D tab is nudged away only when its centered position would cover the launcher content', async () => {
   assert.ok(SHADOW_CSS.includes('top: var(--u-trigger-top, 50%)'), 'trigger top is driven by the CSS variable');
   const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
   Object.defineProperty(env.win, 'innerHeight', { value: 800, configurable: true });
@@ -157,17 +175,18 @@ test('floating D tab is nudged away when its centered position would cover the s
   const host = env.doc.querySelector('ymc-customizer');
   const launcher = env.doc.querySelector(`[${LAUNCHER_ATTR}]`);
 
-  // Default layout: launcher sits at y 404..452; centered tab (h 54) would be 373..427 and cover it.
-  launcher.getBoundingClientRect = () => ({ top: 404, bottom: 452, left: 20, right: 212, width: 192, height: 48 });
-  app._syncTriggerPosition();
-  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '369px', 'tab moves up with an 8px gap above the launcher');
-
-  // Far from the vertical middle: centered tab does not intersect, keep the default 50%.
-  launcher.getBoundingClientRect = () => ({ top: 100, bottom: 148, left: 20, right: 212, width: 192, height: 48 });
+  // Default window 800px: centered tab is 373..427, launcher content is 428..452 -> no overlap,
+  // the tab stays at the default 50% and the launcher keeps 16 px free above and below.
+  launcher.getBoundingClientRect = () => ({ top: 416, bottom: 464, left: 20, right: 212, width: 192, height: 48 });
   app._syncTriggerPosition();
   assert.equal(host.style.getPropertyValue('--u-trigger-top'), '');
 
-  // Not enough room above: tab moves below the launcher instead.
+  // Window 900px: centered tab (423..477) would cover the icon/text -> moves above the row.
+  Object.defineProperty(env.win, 'innerHeight', { value: 900, configurable: true });
+  app._syncTriggerPosition();
+  assert.equal(host.style.getPropertyValue('--u-trigger-top'), '381px', 'tab moves up with an 8px gap above the launcher');
+
+  // Not enough room above: the tab moves below the launcher instead.
   launcher.getBoundingClientRect = () => ({ top: 40, bottom: 88, left: 20, right: 212, width: 192, height: 48 });
   Object.defineProperty(env.win, 'innerHeight', { value: 110, configurable: true });
   app._syncTriggerPosition();
@@ -175,6 +194,28 @@ test('floating D tab is nudged away when its centered position would cover the s
 
   app.destroy();
   assert.equal(host.style.getPropertyValue('--u-trigger-top'), '');
+});
+
+test('launcher is not re-inserted on every DOM mutation (no hover flicker loop)', async () => {
+  const env = createTestEnv({ html: sidebarHtml({ pins: [pinItem('Классика')] }) });
+  const launcher = createSidebarLauncher({ doc: env.doc, debounceMs: 20 });
+  const navList = env.doc.querySelector('aside ul');
+  assert.equal(findLauncherAnchor(env.doc).before, null);
+  let inserts = 0;
+  const originalInsert = navList.insertBefore.bind(navList);
+  navList.insertBefore = (...args) => { inserts += 1; return originalInsert(...args); };
+
+  // The observer runs ensure() after any body mutation; when the launcher is already in place
+  // it must not be moved/re-inserted again (that would reset :hover and make the button blink).
+  const dummy = env.doc.createElement('div');
+  env.doc.body.appendChild(dummy);
+  await new Promise((resolve) => setTimeout(resolve, 110));
+  launcher.ensure();
+  launcher.ensure();
+  assert.equal(inserts, 0, 'no DOM moves when the launcher is already in position');
+  assert.equal(env.doc.querySelector(`[${LAUNCHER_ATTR}]`), launcher.element);
+  assert.equal(launcher.element.nextElementSibling, null);
+  launcher.destroy();
 });
 
 test('View tab has a toggle to hide the floating D icon; the icon stays hidden after closing the panel', async () => {

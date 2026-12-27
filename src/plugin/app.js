@@ -1939,9 +1939,10 @@ export class Customizer {
   }
 
   /**
-   * The floating D tab sits at the vertical middle of the window (over the sidebar). When the
-   * sidebar launcher happens to be at that height, the tab would cover its icon — nudge the
-   * tab up (or down, if there's no room) so the launcher row stays clear.
+   * The floating D tab sits at the vertical middle of the window (over the sidebar). Only when
+   * its default position would cover the visible content of the sidebar launcher (icon/text,
+   * i.e. the row without its 12 px top/bottom padding) is the tab nudged up — or down, if
+   * there is no room above — so it never hides the button.
    */
   _syncTriggerPosition() {
     const host = this.hostElement;
@@ -1959,10 +1960,13 @@ export class Customizer {
     }
     const triggerH = 54;
     const gap = 8;
-    const defaultCenter = viewportH / 2;
-    const overlaps = defaultCenter - triggerH / 2 < rect.bottom + gap
-      && defaultCenter + triggerH / 2 > rect.top - gap;
-    if (!overlaps) {
+    const rowPadding = 12;
+    const defaultTop = viewportH / 2 - triggerH / 2;
+    const defaultBottom = defaultTop + triggerH;
+    const contentTop = rect.top + rowPadding;
+    const contentBottom = rect.bottom - rowPadding;
+    const coversContent = defaultTop < contentBottom && defaultBottom > contentTop;
+    if (!coversContent) {
       host.style.removeProperty('--u-trigger-top');
       return;
     }

@@ -10,6 +10,7 @@ export const LAUNCHER_LABEL = 'Dissonance';
 
 export const LAUNCHER_CSS = `
 [data-ymc-launcher]{margin:0;padding:0;list-style:none;}
+[data-ymc-launcher].is-nav{margin-top:12px;margin-bottom:-8px;}
 [class*="PinsList_content"]>[data-ymc-launcher]{margin-left:6px;margin-right:-6px;}
 [data-ymc-launcher] .ymc-launcher-btn{box-sizing:border-box;width:100%;height:48px;margin:0;padding:12px 24px 12px 12px;border:0;cursor:pointer;font-family:inherit;text-align:left;-webkit-appearance:none;appearance:none;}
 [data-ymc-launcher] .ymc-launcher-icon{display:flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;}
@@ -33,6 +34,14 @@ function isClassicPin(pin) {
   return normalizeText(pin.textContent).startsWith('классика');
 }
 
+// Our own launcher can sit right after the anchor; never treat it as the insertion point
+// (otherwise ensure() would keep re-inserting the element before itself on every mutation).
+function nextSiblingSkippingLauncher(el) {
+  let next = el?.nextElementSibling ?? null;
+  while (next && next.hasAttribute?.(LAUNCHER_ATTR)) next = next.nextElementSibling;
+  return next;
+}
+
 /**
  * Finds where the launcher should be inserted. Primary place is the main navigation list right
  * after the "Коллекция" item — there it inherits the same 4 px row gaps as «Поиск» / «Моя
@@ -49,7 +58,7 @@ export function findLauncherAnchor(doc = globalThis.document) {
   const collectionLi = collection?.closest?.('li') ?? null;
   const navList = collectionLi?.parentElement ?? null;
   if (navList && collectionLi) {
-    return { container: navList, before: collectionLi.nextElementSibling };
+    return { container: navList, before: nextSiblingSkippingLauncher(collectionLi) };
   }
 
   const pins = [...sidebar.querySelectorAll('[data-test-id="PIN_ITEM"]')];
@@ -157,6 +166,7 @@ export function createSidebarLauncher({
       const tag = /^(UL|OL)$/.test(target.container.tagName) ? 'li' : 'div';
       element = buildLauncherElement(doc, { onToggle, accent: readAccent(), tag });
     }
+    element.classList.toggle('is-nav', /^(UL|OL)$/.test(target.container.tagName));
     if (!isInPlace(target)) {
       target.container.insertBefore(element, target.before ?? null);
     }
