@@ -251,6 +251,7 @@ git commit -m "feat(lyrics): LRCLIB/lyrics.ovh lyrics service with IndexedDB cac
     - `service` — объект с `load(track, {durationSec, force}) -> Promise<Result>` (в проде `createLyricsService`, в тестах мок).
     - `now` — по умолчанию `() => win.performance.now()` (или `Date.now()`); `tickMs = 120`, `debounceMs = 120`.
     - `tick()` — один шаг синхронизации (в проде вызывается из `setInterval(tick, tickMs)`; в тестах можно дергать вручную).
+    - При создании, если `getTrack()` возвращает трек, сразу вызвать `onTrackChange(track)` (плеер уже смонтирован после стартового `_beginTrack`).
     - `getState() -> { open, paused, visible, status, source, approximate, activeIndex, lineCount, button: boolean, panel: boolean }`.
   - Разметка и атрибуты: кнопка `<button type="button" class="ymc-lyrics-toggle ...классы_донора" data-ymc-lyrics-toggle aria-label="Текст песни" title="Текст песни" aria-pressed="false">` (внутри SVG-иконка строк текста); панель `<div class="ymc-lyrics-panel" data-ymc-lyrics-panel role="region" aria-label="Текст песни">` с `.ymc-lyrics-list`, строками `.ymc-lyrics-line` (`.is-active`, `.is-past`), `.ymc-lyrics-note` (текст-пометка), `.ymc-lyrics-source`, кнопкой `[data-ymc-lyrics-retry]` («Повторить»). Все служебные узлы имеют `data-ymc-lyrics` или `data-ymc-lyrics-*`.
 
