@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { createTestEnv } from '../helpers/env.js';
 import { readPlaylistRows, createLyricsPrefetcher } from '../../src/plugin/lyrics-prefetch.js';
 
-function playlistHtml() {
+function playlistHtml({ player = true } = {}) {
+  const playerMarkup = player
+    ? '<input type="range" aria-label="Управление таймкодом" value="0" max="200">'
+    : '';
   return `<div data-test-id="TRACK_PLAYLIST">
       <span data-test-id="TRACK_TITLE">Песня один</span>
       <a href="/artist?artistId=1">Артист А</a><a href="/artist?artistId=2">Артист Б</a>
@@ -13,7 +16,7 @@ function playlistHtml() {
       <span data-test-id="TRACK_TITLE">Песня два</span>
       <a href="/artist?artistId=3">Артист В</a>
       <span data-test-id="TRACK_DURATION">03:00</span>
-    </div>`;
+    </div>${playerMarkup}`;
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -103,6 +106,40 @@ test('does nothing outside a playlist page', async () => {
     getUrl: () => 'music-application://desktop/collection',
   });
   try {
+    await wait(30);
+    pf.sync();
+    await wait(30);
+    assert.deepEqual(calls, []);
+  } finally {
+    pf.destroy();
+  }
+});
+
+test('does not prefetch playlist tracks without player markup', async () => {
+  const { doc, win } = createTestEnv({ html: playlistHtml({ player: false }) });
+  const calls = [];
+  const service = {
+    isFresh: () => false,
+    load: async (row) => { calls.push(row.title); },
+  };
+  const pf = createLyricsPrefetcher({
+    doc,
+    win,
+    service,
+    delayMs: 5,
+    debounceMs: 5,
+    getUrl: () => 'music-application://desktop/playlists?playlistUuid=abc',
+  });
+  try {
+    await wait(30);
+    pf.sync();
+    await wait(30);
+    const extra = doc.createElement('div');
+    extra.setAttribute('data-test-id', 'TRACK_PLAYLIST');
+    extra.innerHTML = `<span data-test-id="TRACK_TITLE">Песня три</span>
+      <a href="/artist?artistId=4">Артист Г</a>
+      <span data-test-id="TRACK_DURATION">01:00</span>`;
+    doc.body.append(extra);
     await wait(30);
     pf.sync();
     await wait(30);

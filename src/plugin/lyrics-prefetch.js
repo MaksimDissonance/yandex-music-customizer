@@ -5,6 +5,7 @@
 import { lyricsCacheKey } from './lyrics.js';
 
 const PLAYLIST_URL_RE = /\/playlists\?playlistUuid=/;
+const PLAYER_MARKUP_SELECTOR = 'input[aria-label="Управление таймкодом"], [class*="FullscreenPlayerDesktop_root"]';
 
 function parseDurationSec(text) {
   const value = String(text ?? '').trim();
@@ -47,10 +48,12 @@ function isPlaylistUrl(url) {
 }
 
 /**
- * Creates a background prefetcher for playlist lyrics. Only active on playlist pages; leaving
- * the playlist (URL change) clears the attempted set, re-entering starts over. `sync()` scans
- * rows and starts the sequential loader, and DOM mutations under `doc.body` schedule a
- * debounced `sync()`. `destroy()` disconnects the observer and cancels pending work.
+ * Creates a background prefetcher for playlist lyrics. Only active on playlist pages and only
+ * when the document contains player markup (`input[aria-label="Управление таймкодом"]` or the
+ * fullscreen player root); leaving the playlist (URL change) clears the attempted set,
+ * re-entering starts over. `sync()` scans rows and starts the sequential loader, and DOM
+ * mutations under `doc.body` schedule a debounced `sync()`. `destroy()` disconnects the
+ * observer and cancels pending work.
  */
 export function createLyricsPrefetcher({
   doc = globalThis.document,
@@ -113,6 +116,10 @@ export function createLyricsPrefetcher({
     return url;
   }
 
+  function hasPlayerMarkup() {
+    return Boolean(doc?.querySelector?.(PLAYER_MARKUP_SELECTOR));
+  }
+
   function isFresh(row) {
     try {
       return Boolean(service?.isFresh?.(row));
@@ -137,6 +144,7 @@ export function createLyricsPrefetcher({
         const url = refreshUrl();
         if (token !== generation) break;
         if (!isPlaylistUrl(url)) break;
+        if (!hasPlayerMarkup()) break;
         const row = nextCandidate();
         if (!row) break;
         attempted.add(lyricsCacheKey(row));
@@ -160,6 +168,7 @@ export function createLyricsPrefetcher({
     if (destroyed) return;
     const url = refreshUrl();
     if (!isPlaylistUrl(url)) return;
+    if (!hasPlayerMarkup()) return;
     if (runningToken === generation) return;
     const token = generation;
     runningToken = token;
