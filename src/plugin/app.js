@@ -64,6 +64,8 @@ import { createLyricsPrefetcher } from './lyrics-prefetch.js';
 
 const TABS = new Set(['theme', 'background', 'buttons', 'view']);
 const COLOR_KEYS = new Set(['accent', 'background', 'panel', 'text']);
+const VIDEO_SERVICE_KEY = 'ymc.videoService.v1';
+const VIDEO_STUDIO_BUSY = new Set(['uploading', 'starting', 'queued', 'downloading', 'transcoding']);
 const UI_OPTION_IDS = {
   theme: new Set(UI_THEME_IDS),
   design: new Set(UI_DESIGN_IDS),
@@ -84,6 +86,7 @@ export class Customizer {
     this.fetchImpl = deps.fetchImpl ?? (globalThis.fetch ? globalThis.fetch.bind(globalThis) : null);
     this.readTrack = deps.readTrack ?? ((doc, win) => readCurrentTrack(doc, win));
     this.trackPollMs = deps.trackPollMs ?? 800;
+    this.videoPollMs = deps.videoPollMs ?? 650;
     this.version = deps.version ?? '1.0.0';
 
     this.settings = createDefaultSettings();
@@ -126,6 +129,21 @@ export class Customizer {
     this.trackVideoUrl = null;
     this.trackVideoMeta = null;
     this._videoState = null;
+    this.videoStudio = {
+      open: false,
+      phase: 'idle',
+      progress: null,
+      message: '',
+      error: '',
+      jobId: null,
+      sourceName: '',
+      outputName: '',
+      outputFile: '',
+      folder: 'videos',
+      urlDraft: '',
+    };
+    this._videoPollTimer = null;
+    this._videoPollToken = 0;
     // Current track cover (remote URL shown immediately, upgraded to a fetched object URL)
     this.coverBlob = null;
     this.coverObjectUrl = null;
@@ -207,6 +225,7 @@ export class Customizer {
 
   destroy() {
     this._destroyed = true;
+    this._stopVideoPolling();
     this._stopTrackTracking();
     this.pickerStop?.();
     this.pickerStop = null;
@@ -302,6 +321,12 @@ export class Customizer {
       message: this.message,
       version: this.version,
       appBgActive: Boolean(effective?.url && bg.showInApp),
+      videoStudio: {
+        ...this.videoStudio,
+        busy: this._isVideoStudioBusy(),
+        serviceReady: Boolean(this._readVideoServiceConfig()),
+        hasTrack: Boolean(this.track),
+      },
     };
   }
 
@@ -314,6 +339,7 @@ export class Customizer {
 
   closePanel() {
     this.uiState.panelOpen = false;
+    this.videoStudio.open = false;
     this.ui?.render();
   }
 
@@ -324,9 +350,250 @@ export class Customizer {
 
   setTab(tab) {
     if (!TABS.has(tab)) return;
+    if (tab !== 'background') this.videoStudio.open = false;
     this.uiState.activeTab = tab;
     this.uiState.scrollToTop = true;
     this.ui?.render();
+  }
+
+  // ---------- Video studio (download + normalize video into project/videos) ----------
+
+  _isVideoStudioBusy() {
+    return VIDEO_STUDIO_BUSY.has(this.videoStudio.phase);
+  }
+
+  _readVideoServiceConfig() {
+    let info = null;
+    try {
+      const raw = this.storage?.getItem?.(VIDEO_SERVICE_KEY);
+      if (raw) info = JSON.parse(raw);
+    } catch {
+      info = null;
+    }
+    if (!info || !info.port) info = this.win?.__YMC_VIDEO_SERVICE__ ?? null;
+    const port = Number(info?.port);
+    if (!info || !Number.isFinite(port) || port <= 0 || !info.token) return null;
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      token: String(info.token),
+      outputFolder: info.outputFolder || 'videos',
+    };
+  }
+
+  _videoServiceUrl(config, pathname) {
+    const sep = pathname.includes('?') ? '&' : '?';
+    return `${config.baseUrl}${pathname}${sep}token=${encodeURIComponent(config.token)}`;
+  }
+
+  async _videoServiceFetch(pathname, options = {}) {
+    const config = this._readVideoServiceConfig();
+    if (!config) {
+      throw new Error('Сервис подготовки видео недоступен. Перезапусти Яндекс Музыку через ярлык «Яндекс Музыка — Customizer».');
+    }
+    if (typeof this.fetchImpl !== 'function') throw new Error('Запросы к сервису подготовки видео недоступны.');
+    try {
+      return await this.fetchImpl(this._videoServiceUrl(config, pathname), options);
+    } catch (error) {
+      const wrapped = new Error('Сервис подготовки видео не отвечает. Перезапусти Яндекс Музыку через ярлык Customizer.');
+      wrapped.cause = error;
+      throw wrapped;
+    }
+  }
+
+  async _videoServiceJson(pathname, options = {}) {
+    const res = await this._videoServiceFetch(pathname, options);
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!res.ok) {
+      const error = new Error(data?.error || `Ошибка сервиса подготовки видео (${res.status}).`);
+      error.status = res.status;
+      throw error;
+    }
+    return data ?? {};
+  }
+
+  openVideoStudio() {
+    this.videoStudio.open = true;
+    this.uiState.activeTab = 'background';
+    this.uiState.panelOpen = true;
+    this.uiState.scrollToTop = true;
+    this.ui?.render();
+  }
+
+  closeVideoStudio() {
+    this.videoStudio.open = false;
+    this.uiState.scrollToTop = true;
+    this.ui?.render();
+  }
+
+  setVideoStudioUrl(value) {
+    this.videoStudio.urlDraft = String(value ?? '');
+  }
+
+  _updateVideoStudio(patch = {}) {
+    Object.assign(this.videoStudio, patch);
+    this.ui?.updateVideoStudio?.(this.getViewState());
+  }
+
+  _stopVideoPolling() {
+    this._videoPollToken += 1;
+    if (this._videoPollTimer != null) {
+      clearTimeout(this._videoPollTimer);
+      this._videoPollTimer = null;
+    }
+  }
+
+  _resetVideoStudioJob(patch = {}) {
+    this._stopVideoPolling();
+    const folder = this._readVideoServiceConfig()?.outputFolder || this.videoStudio.folder || 'videos';
+    Object.assign(this.videoStudio, {
+      phase: 'idle',
+      progress: null,
+      message: '',
+      error: '',
+      jobId: null,
+      sourceName: '',
+      outputName: '',
+      outputFile: '',
+      folder,
+      ...patch,
+    });
+    this.ui?.updateVideoStudio?.(this.getViewState());
+  }
+
+  _failVideoStudio(error) {
+    this._stopVideoPolling();
+    const message = error?.message || 'Не удалось подготовить видео.';
+    this._updateVideoStudio({ phase: 'error', progress: null, error: message, message });
+  }
+
+  _applyVideoJob(data) {
+    const terminal = data.state === 'done' || data.state === 'error';
+    if (terminal) this._stopVideoPolling();
+    this._updateVideoStudio({
+      phase: data.state || this.videoStudio.phase,
+      progress: Number.isFinite(data.progress) ? data.progress : null,
+      message: data.message || '',
+      error: data.state === 'error' ? (data.error || data.message || 'Не удалось подготовить видео.') : '',
+      outputName: data.outputName || '',
+      outputFile: data.outputFile || '',
+      folder: data.folder || this.videoStudio.folder || 'videos',
+    });
+  }
+
+  _startVideoPolling(jobId) {
+    this._stopVideoPolling();
+    const token = this._videoPollToken;
+    const tick = async () => {
+      if (this._destroyed || token !== this._videoPollToken || this.videoStudio.jobId !== jobId) return;
+      this._videoPollTimer = null;
+      try {
+        const data = await this._videoServiceJson(`/jobs/${encodeURIComponent(jobId)}`);
+        if (this._destroyed || token !== this._videoPollToken) return;
+        this._applyVideoJob(data);
+        if (data.state === 'done' || data.state === 'error') return;
+      } catch (error) {
+        if (this._destroyed || token !== this._videoPollToken) return;
+        this._failVideoStudio(error);
+        return;
+      }
+      if (this._destroyed || token !== this._videoPollToken) return;
+      this._videoPollTimer = setTimeout(tick, this.videoPollMs);
+      this._videoPollTimer?.unref?.();
+    };
+    this._videoPollTimer = setTimeout(tick, Math.min(300, this.videoPollMs));
+    this._videoPollTimer?.unref?.();
+  }
+
+  async submitVideoUrl(rawUrl) {
+    if (this._isVideoStudioBusy()) return;
+    const url = String(rawUrl ?? '').trim();
+    this.videoStudio.urlDraft = url;
+    this._resetVideoStudioJob({ phase: 'starting', message: 'Отправляю ссылку на YouTube…' });
+    try {
+      const data = await this._videoServiceJson('/jobs/url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      this.videoStudio.jobId = data.id;
+      this._updateVideoStudio({
+        phase: data.state || 'queued',
+        message: data.state === 'downloading' ? 'Скачиваю с YouTube…' : 'В очереди…',
+      });
+      this._startVideoPolling(data.id);
+    } catch (error) {
+      this._failVideoStudio(error);
+    }
+  }
+
+  async submitVideoFile(file) {
+    if (this._isVideoStudioBusy() || !file) return;
+    if (!(Number(file.size) > 0)) {
+      this._failVideoStudio(new Error('Файл пустой или повреждён.'));
+      return;
+    }
+    if (Number(file.size) > 1024 * 1024 * 1024) {
+      this._failVideoStudio(new Error('Файл больше 1 ГБ — выбери видео поменьше.'));
+      return;
+    }
+    const name = file.name || 'video.mp4';
+    this._resetVideoStudioJob({ phase: 'uploading', sourceName: name, message: `Загружаю «${name}»…` });
+    try {
+      const data = await this._videoServiceJson(`/jobs/file?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      this.videoStudio.jobId = data.id;
+      this._updateVideoStudio({
+        phase: data.state || 'queued',
+        message: data.state === 'transcoding' ? 'Готовлю видео…' : 'В очереди…',
+      });
+      this._startVideoPolling(data.id);
+    } catch (error) {
+      this._failVideoStudio(error);
+    }
+  }
+
+  async applyPreparedVideo() {
+    const studio = this.videoStudio;
+    if (studio.phase !== 'done' || !studio.jobId) return;
+    if (!this.track) {
+      this._updateVideoStudio({ error: 'Включи трек — тогда видео можно поставить фоном.' });
+      return;
+    }
+    try {
+      const res = await this._videoServiceFetch(`/jobs/${encodeURIComponent(studio.jobId)}/output`);
+      if (!res.ok) {
+        let message = 'Не удалось получить готовый файл.';
+        try { const data = await res.json(); if (data?.error) message = data.error; } catch { /* ignore */ }
+        throw new Error(message);
+      }
+      const blob = await res.blob();
+      if (!blob || !blob.size) throw new Error('Получен пустой файл.');
+      const type = blob.type && /^video\//i.test(blob.type) ? blob.type : 'video/mp4';
+      const name = studio.outputName || 'video.mp4';
+      const file = new File([blob], name, { type });
+      const result = await this.assignTrackBackground(file);
+      if (!result?.ok) throw new Error(result?.error || 'Не удалось поставить видео фоном.');
+      this._updateVideoStudio({
+        error: '',
+        message: `Видео «${name}» поставлено фоном трека «${this.track?.title || ''}».`,
+      });
+    } catch (error) {
+      this._updateVideoStudio({ error: error?.message || 'Не удалось применить видео.' });
+    }
+  }
+
+  async revealPreparedVideo() {
+    const studio = this.videoStudio;
+    if (!studio.jobId) return;
+    try {
+      await this._videoServiceJson(`/jobs/${encodeURIComponent(studio.jobId)}/reveal`, { method: 'POST' });
+    } catch (error) {
+      this._updateVideoStudio({ error: error?.message || 'Не удалось открыть папку с видео.' });
+    }
   }
 
   setElementsMode(mode) {

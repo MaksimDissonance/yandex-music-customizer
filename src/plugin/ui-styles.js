@@ -1444,6 +1444,55 @@ svg { display: block; flex: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Video studio ---------- */
+
+.video-studio-screen .editor-top { margin-bottom: 14px; }
+.video-dropzone { min-height: 132px; }
+.video-dropzone.is-disabled { opacity: 0.5; pointer-events: none; }
+.video-url-row { display: flex; gap: 8px; align-items: stretch; }
+.video-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--u-border);
+  border-radius: var(--u-radius-small);
+  background: var(--u-surface-2);
+  color: var(--u-ink);
+  font-size: 12px;
+  outline: none;
+}
+.video-url-input:focus { border-color: var(--u-accent); box-shadow: var(--u-ring); }
+.video-url-input:disabled { opacity: 0.55; }
+.video-status-card {
+  padding: 12px;
+  border: 1px solid var(--u-border);
+  border-radius: var(--u-radius-tile);
+  background: var(--u-surface);
+  box-shadow: var(--u-shadow-soft);
+}
+.video-status-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.video-status-title { font-size: 13px; font-weight: 750; color: var(--u-ink); }
+.video-status-pct { font-size: 12px; font-weight: 700; color: var(--u-muted); font-variant-numeric: tabular-nums; }
+.video-progress { position: relative; height: 6px; margin-top: 9px; border-radius: 999px; background: var(--u-surface-2); overflow: hidden; }
+.video-progress[hidden] { display: none; }
+.video-progress-bar { height: 100%; width: 0; border-radius: 999px; background: var(--u-accent); transition: width 0.25s ease; }
+.video-progress.is-indeterminate .video-progress-bar {
+  width: 35% !important;
+  animation: ymc-video-indeterminate 1.15s ease-in-out infinite;
+}
+@keyframes ymc-video-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
+.video-status-message { margin: 9px 0 0; font-size: 12px; line-height: 1.45; color: var(--u-muted); word-break: break-word; }
+.video-status-message:empty { display: none; }
+.video-status-message.is-error { color: var(--u-danger); }
+.video-result { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--u-border); }
+.video-result-folder { font-size: 11px; color: var(--u-muted); }
+.video-result-name { margin-top: 3px; font-size: 13px; font-weight: 750; color: var(--u-ink); word-break: break-word; }
+.video-result-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.video-result-actions .btn { flex: 1 1 150px; justify-content: center; }
+
 @media (max-width: 460px) {
   .drawer {
     top: 6px;

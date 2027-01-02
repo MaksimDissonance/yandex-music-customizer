@@ -36,6 +36,7 @@ const ICON_PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   arrowLeft: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10.5l5-3v9l-5-3z"/>',
 };
 
 const SURFACE_SWATCHES = [
@@ -346,8 +347,80 @@ function surfacesOverview(s) {
     </div>`;
 }
 
+function videoPhaseTitle(phase) {
+  return ({
+    uploading: 'Загрузка файла',
+    starting: 'Отправка ссылки',
+    queued: 'В очереди',
+    downloading: 'Скачивание с YouTube',
+    transcoding: 'Перекодирование',
+    done: 'Готово',
+    error: 'Ошибка',
+  }[phase] ?? 'Подготовка видео');
+}
+
+function videoStudioScreen(s) {
+  const v = s.videoStudio ?? {};
+  const phase = v.phase || 'idle';
+  const busy = Boolean(v.busy);
+  const done = phase === 'done' && Boolean(v.outputName);
+  const hasProgress = Number.isFinite(v.progress);
+  const progress = hasProgress ? `${Math.max(0, Math.min(100, Math.round(v.progress)))}%` : '';
+  const barWidth = hasProgress ? `${Math.max(0, Math.min(100, v.progress))}%` : '0%';
+  const indeterminate = busy && !hasProgress;
+  const statusVisible = phase !== 'idle' || Boolean(v.message) || Boolean(v.error);
+  const hasTrack = Boolean(s.track);
+  const folder = v.folder || 'videos';
+  return `
+    <div class="video-studio-screen" data-video-studio>
+      <div class="editor-top">
+        <button type="button" class="back-btn" data-action="video-studio-close">${icon('arrowLeft', 16)}<span>Назад к фону</span></button>
+      </div>
+      <div class="section">
+        <h3 class="section-title">Подготовка видео</h3>
+        <p class="hint" style="margin:0 2px 6px">Закинь видеофайл или вставь ссылку на YouTube — Customizer скачает его, приведёт к совместимому MP4 (H.264 + AAC, постоянная частота кадров, до 1080p, быстрый старт) и сохранит в папку <strong>${esc(folder)}</strong> в папке проекта. Готовый файл можно сразу поставить фоном текущего трека.</p>
+      </div>
+      <div class="section">
+        <h3 class="section-title">Видео с компьютера</h3>
+        <div class="dropzone video-dropzone${busy ? ' is-disabled' : ''}" data-video-dropzone data-action="video-file-pick" role="button" tabindex="0" aria-label="Выбрать видеофайл">
+          <span class="dropzone-icon">${icon('video', 20)}</span>
+          <span class="dropzone-title">Перетащи видео сюда или нажми</span>
+          <span class="dropzone-sub">MP4, WebM, MOV, MKV, AVI и другие · до 1 ГБ</span>
+        </div>
+        <input class="file-input" data-video-file-input type="file" accept="video/*,.mp4,.webm,.mov,.mkv,.avi,.m4v"${busy ? ' disabled' : ''}>
+      </div>
+      <div class="section">
+        <h3 class="section-title">Ссылка на YouTube</h3>
+        <div class="video-url-row">
+          <input class="video-url-input" data-video-url type="url" value="${esc(v.urlDraft || '')}" placeholder="https://youtu.be/..." aria-label="Ссылка на YouTube" autocomplete="off" spellcheck="false"${busy ? ' disabled' : ''}>
+          <button type="button" class="btn btn-primary btn-sm" data-action="video-url-submit"${busy ? ' disabled' : ''}>Обработать</button>
+        </div>
+        <p class="hint" style="margin:8px 2px 0">Скачает видео до 1080p и перекодирует. Плейлисты не поддерживаются. Если YouTube просит вход или подтверждение возраста — скачай файл вручную и загрузи его выше.</p>
+      </div>
+      <div class="section" data-video-status-section${statusVisible ? '' : ' hidden'}>
+        <div class="video-status-card" data-video-status-card>
+          <div class="video-status-head">
+            <span class="video-status-title" data-video-status-title>${esc(videoPhaseTitle(phase))}</span>
+            <span class="video-status-pct" data-video-status-pct>${esc(progress)}</span>
+          </div>
+          <div class="video-progress${indeterminate ? ' is-indeterminate' : ''}" data-video-progress${phase === 'idle' || phase === 'error' ? ' hidden' : ''}><div class="video-progress-bar" data-video-progress-bar style="width:${barWidth}"></div></div>
+          <p class="video-status-message${v.error ? ' is-error' : ''}" data-video-status-message>${esc(v.error || v.message || '')}</p>
+          <div class="video-result" data-video-result${done ? '' : ' hidden'}>
+            <div class="video-result-folder">Готовый файл в папке <strong data-video-result-folder>${esc(folder)}</strong>:</div>
+            <div class="video-result-name" data-video-result-name>${esc(v.outputName || '')}</div>
+            <div class="video-result-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-action="video-apply"${hasTrack ? '' : ' disabled'}>${hasTrack ? 'Поставить фоном текущего трека' : 'Включи трек, чтобы поставить фоном'}</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="video-reveal">Показать в папке</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
 function backgroundTab(s) {
   if (s.editingSurface) return surfaceEditorScreen(s);
+  if (s.videoStudio?.open) return videoStudioScreen(s);
   const bg = s.background;
   const source = bg.source === 'custom' ? 'custom' : 'cover';
   const meta = bg.meta;
@@ -435,6 +508,7 @@ function backgroundTab(s) {
          <input class="file-input" data-track-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,video/mp4,video/webm">
          <p class="hint" style="margin-top:7px">Видео (MP4 или WebM, до 200 МБ) проигрывается в фоне без звука по кругу; для картинки — до 30 МБ.</p>`
     : '<div class="empty">Включи трек — и здесь появится загрузка картинки или видео для него.</div>'}
+      <button type="button" class="btn btn-outline btn-sm btn-block" style="margin-top:10px" data-action="video-studio-open">${icon('video', 15)}<span>Подготовить видео из YouTube или файла</span></button>
     </div>
     <div class="section">
       <h3 class="section-title">Общая картинка</h3>
@@ -767,9 +841,66 @@ export function createUi(app) {
       ? '[data-track-file-input]'
       : kind === 'surface'
         ? '[data-surface-file-input]'
-        : '[data-file-input]';
+        : kind === 'videoStudio'
+          ? '[data-video-file-input]'
+          : '[data-file-input]';
     const input = shadow.querySelector(selector);
     if (input) input.click();
+  }
+
+  function updateVideoStudio(state = app.getViewState()) {
+    const root = shadow.querySelector('[data-video-studio]');
+    if (!root) return;
+    const v = state.videoStudio ?? {};
+    const phase = v.phase || 'idle';
+    const busy = Boolean(v.busy);
+    const hasProgress = Number.isFinite(v.progress);
+    const errorText = v.error || '';
+    const message = errorText || v.message || '';
+    const statusVisible = phase !== 'idle' || Boolean(message);
+    const section = root.querySelector('[data-video-status-section]');
+    if (section) section.hidden = !statusVisible;
+    const title = root.querySelector('[data-video-status-title]');
+    if (title) title.textContent = videoPhaseTitle(phase);
+    const pct = root.querySelector('[data-video-status-pct]');
+    if (pct) pct.textContent = hasProgress ? `${Math.max(0, Math.min(100, Math.round(v.progress)))}%` : '';
+    const progress = root.querySelector('[data-video-progress]');
+    if (progress) {
+      progress.hidden = phase === 'idle' || phase === 'error';
+      progress.classList.toggle('is-indeterminate', busy && !hasProgress);
+      const bar = root.querySelector('[data-video-progress-bar]');
+      if (bar) bar.style.width = hasProgress ? `${Math.max(0, Math.min(100, v.progress))}%` : '0%';
+    }
+    const msg = root.querySelector('[data-video-status-message]');
+    if (msg) {
+      msg.textContent = message;
+      msg.classList.toggle('is-error', Boolean(errorText));
+    }
+    const result = root.querySelector('[data-video-result]');
+    const done = phase === 'done' && Boolean(v.outputName);
+    if (result) result.hidden = !done;
+    if (done) {
+      const name = root.querySelector('[data-video-result-name]');
+      if (name) name.textContent = v.outputName || '';
+      const folder = root.querySelector('[data-video-result-folder]');
+      if (folder) folder.textContent = v.folder || 'videos';
+      const applyBtn = root.querySelector('[data-action="video-apply"]');
+      if (applyBtn) {
+        applyBtn.disabled = busy || !state.track;
+        applyBtn.textContent = state.track ? 'Поставить фоном текущего трека' : 'Включи трек, чтобы поставить фоном';
+      }
+    }
+    const drop = root.querySelector('[data-video-dropzone]');
+    if (drop) drop.classList.toggle('is-disabled', busy);
+    const fileInput = root.querySelector('[data-video-file-input]');
+    if (fileInput) fileInput.disabled = busy;
+    const urlInput = root.querySelector('[data-video-url]');
+    if (urlInput) {
+      urlInput.disabled = busy;
+      if (shadow.activeElement !== urlInput) urlInput.value = v.urlDraft || '';
+    }
+    const urlButton = root.querySelector('[data-action="video-url-submit"]');
+    if (urlButton) urlButton.disabled = busy;
   }
 
   function currentEditorId(target) {
@@ -794,6 +925,16 @@ export function createUi(app) {
       case 'track-bg-replace': triggerFileInput('track'); break;
       case 'track-bg-remove': app.removeTrackBackground(app.getViewState().track?.key); break;
       case 'track-bg-delete': app.removeTrackBackground(target.dataset.trackKey); break;
+      case 'video-studio-open': app.openVideoStudio(); break;
+      case 'video-studio-close': app.closeVideoStudio(); break;
+      case 'video-file-pick': triggerFileInput('videoStudio'); break;
+      case 'video-url-submit': {
+        const input = shadow.querySelector('[data-video-url]');
+        app.submitVideoUrl(input?.value ?? '');
+        break;
+      }
+      case 'video-apply': app.applyPreparedVideo(); break;
+      case 'video-reveal': app.revealPreparedVideo(); break;
       case 'fit': app.setBackgroundOption({ fit: target.dataset.fit }); break;
       case 'surface-preset': app.addSurfacePreset(target.dataset.preset); break;
       case 'surface-pick': app.startSurfacePick(); break;
@@ -917,6 +1058,10 @@ export function createUi(app) {
       const label = target.closest('.range-row')?.querySelector('[data-range-value]');
       if (label) label.textContent = key === 'dim' ? `${Math.round(num * 100)}%` : `${Math.round(num)} px`;
       app.setBackgroundOption({ [key]: num }, { rerender: false });
+      return;
+    }
+    if (target.matches?.('input[data-video-url]')) {
+      app.setVideoStudioUrl(target.value);
     }
   }
 
@@ -1012,6 +1157,10 @@ export function createUi(app) {
       app.setBackgroundOption({ [key]: Number(target.value) }, { rerender: false });
       return;
     }
+    if (target.matches?.('input[data-video-url]')) {
+      app.setVideoStudioUrl(target.value);
+      return;
+    }
     if (target.matches?.('input[data-ui="showTrigger"]')) {
       app.setShowTrigger(target.checked);
       return;
@@ -1026,6 +1175,12 @@ export function createUi(app) {
       const file = target.files?.[0];
       target.value = '';
       if (file) app.assignTrackBackground(file);
+      return;
+    }
+    if (target.matches?.('input[data-video-file-input]')) {
+      const file = target.files?.[0];
+      target.value = '';
+      if (file) app.submitVideoFile(file);
     }
   }
 
@@ -1050,12 +1205,22 @@ export function createUi(app) {
     if (target.matches?.('[data-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       triggerFileInput('global');
+      return;
+    }
+    if (target.matches?.('[data-video-dropzone]') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      if (!target.classList.contains('is-disabled')) triggerFileInput('videoStudio');
+      return;
+    }
+    if (target.matches?.('input[data-video-url]') && event.key === 'Enter') {
+      event.preventDefault();
+      app.submitVideoUrl(target.value);
     }
   }
 
   function handleDragOver(event) {
-    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
-    if (!zone) return;
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone], [data-video-dropzone]');
+    if (!zone || zone.classList.contains('is-disabled')) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
@@ -1063,21 +1228,25 @@ export function createUi(app) {
   }
 
   function handleDragLeave(event) {
-    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone], [data-video-dropzone]');
     if (zone) zone.classList.remove('is-dragover');
   }
 
   function handleDrop(event) {
-    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone]');
+    const zone = event.target?.closest?.('[data-dropzone], [data-surface-dropzone], [data-video-dropzone]');
     if (!zone) return;
     event.preventDefault();
     event.stopPropagation();
     zone.classList.remove('is-dragover');
     const file = event.dataTransfer?.files?.[0];
-    if (!file) return;
+    if (!file || zone.classList.contains('is-disabled')) return;
     if (zone.matches('[data-surface-dropzone]')) {
       const id = currentEditorId(zone);
       if (id) app.setSurfaceFile(id, file);
+      return;
+    }
+    if (zone.matches('[data-video-dropzone]')) {
+      app.submitVideoFile(file);
       return;
     }
     app.setBackgroundFile(file);
@@ -1114,5 +1283,5 @@ export function createUi(app) {
     if (app.hostElement === host) app.hostElement = null;
   }
 
-  return { render, destroy, syncAppearance, setPickerHighlight, updateMoveBar, getShadowRoot: () => shadow };
+  return { render, destroy, syncAppearance, setPickerHighlight, updateMoveBar, updateVideoStudio, getShadowRoot: () => shadow };
 }

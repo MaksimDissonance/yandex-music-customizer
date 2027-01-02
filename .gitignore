@@ -3,3 +3,7 @@ dist/
 .superpowers/
 *.log
 test-results/
+tools/
+videos/*
+!videos/.gitkeep
+*.mp4

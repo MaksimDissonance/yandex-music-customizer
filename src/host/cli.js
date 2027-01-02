@@ -21,6 +21,7 @@ import {
 import { createSessionStore } from './session.js';
 import { createLogger } from './log.js';
 import { connectCdp, injectSource, waitForPageTarget } from './cdp.js';
+import { createVideoService } from './videoService.js';
 import { showMessageBox } from './notify.js';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -146,6 +147,7 @@ export async function supervise({
   stopWhenTargetMissing = false,
   pollPageMs = 0,
   onPageSnapshot = null,
+  clientInitExpression = null,
 }) {
   const isStopped = () => Boolean(abortSignal?.aborted) || !shouldContinue();
   let injectedOnce = false;
@@ -205,6 +207,16 @@ export async function supervise({
           injectedOnce = true;
         } else {
           log('Плагин повторно внедрён после переподключения CDP');
+        }
+        if (clientInitExpression) {
+          try {
+            await current.send('Runtime.evaluate', {
+              expression: clientInitExpression,
+              returnByValue: true,
+            });
+          } catch {
+            // The page can still be loading; the next reconnect/reload injects it again.
+          }
         }
       } catch (error) {
         if (client === current) client = null;
@@ -276,6 +288,24 @@ export async function supervise({
   }
 
   return { injected: injectedOnce };
+}
+
+function videoServiceInitExpression(info) {
+  const payload = JSON.stringify({ port: info.port, token: info.token, outputFolder: info.outputFolder });
+  return `(() => { try { const info = ${payload}; window.__YMC_VIDEO_SERVICE__ = info; localStorage.setItem('ymc.videoService.v1', JSON.stringify(info)); } catch (error) {} })()`;
+}
+
+async function startVideoServiceForSession(deps, log) {
+  if (deps.disableVideoService) return { service: null, expression: null };
+  const makeService = deps.createVideoService ?? createVideoService;
+  try {
+    const service = makeService({ rootDir: ROOT, log });
+    await service.start();
+    return { service, expression: videoServiceInitExpression(service.getInfo()) };
+  } catch (error) {
+    log(`Сервис подготовки видео недоступен: ${error.message}`);
+    return { service: null, expression: null };
+  }
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -427,6 +457,7 @@ async function runSession(opts, deps, ctx) {
     }
     const signals = stopSignals(log, signalTarget);
     log(`Подключение к запущенной Яндекс Музыке на CDP-порту ${opts.attach}`);
+    const video = await startVideoServiceForSession(deps, log);
     try {
       const result = await runSupervise({
         port: opts.attach,
@@ -437,6 +468,7 @@ async function runSession(opts, deps, ctx) {
         pollMs: 250,
         abortSignal: signals.signal,
         stopWhenTargetMissing: true,
+        clientInitExpression: video.expression || undefined,
       });
       if (!result.injected && !signals.signal.aborted) {
         return fail(`Не удалось найти страницу Яндекс Музыки на CDP-порту ${opts.attach}`);
@@ -446,6 +478,7 @@ async function runSession(opts, deps, ctx) {
       return fail('Не удалось подключиться к Яндекс Музыке по CDP', error);
     } finally {
       signals.cleanup();
+      try { await video.service?.close?.(); } catch { /* ignore */ }
     }
   }
 
@@ -526,6 +559,7 @@ async function runSession(opts, deps, ctx) {
     lockHeld = false;
     try { store.release(); } catch { /* ignore */ }
   };
+  let videoService = null;
 
   try {
     if (opts.noRestart) {
@@ -577,6 +611,9 @@ async function runSession(opts, deps, ctx) {
     syncStartupShortcut: syncStartupShortcutDefault,
     writeAutostartEnabled,
   };
+  const videoSession = await startVideoServiceForSession(deps, log);
+  videoService = videoSession.service;
+  const videoInitExpression = videoSession.expression;
   const sessionAbort = new AbortController();
   const onSignalAbort = () => sessionAbort.abort();
   signals.signal.addEventListener('abort', onSignalAbort, { once: true });
@@ -675,6 +712,7 @@ async function runSession(opts, deps, ctx) {
       abortSignal: sessionAbort.signal,
       pollPageMs: monitorEnabled ? (deps.pollPageMs ?? 1200) : 0,
       onPageSnapshot: monitorEnabled ? handleSnapshot : null,
+      clientInitExpression: videoInitExpression || undefined,
     });
     if (!result.injected) {
       const reason = childError?.message
@@ -717,6 +755,7 @@ async function runSession(opts, deps, ctx) {
   } finally {
     try { signals.signal.removeEventListener('abort', onSignalAbort); } catch { /* ignore */ }
     signals.cleanup();
+    try { await videoService?.close?.(); } catch { /* ignore */ }
     releaseLock();
   }
 }
