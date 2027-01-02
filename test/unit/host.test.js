@@ -9,7 +9,7 @@ import { buildLaunchArgs, launchApp, countImageInstances } from '../../src/host/
 import { createSessionStore, isProcessAlive } from '../../src/host/session.js';
 import { createLogger } from '../../src/host/log.js';
 import { fetchPageTarget, waitForPageTarget, connectCdp, injectSource } from '../../src/host/cdp.js';
-import { buildVbs } from '../../scripts/install-shortcut.mjs';
+import { buildVbs, removeStateFiles } from '../../scripts/install-shortcut.mjs';
 import {
   STARTUP_SHORTCUT_NAME,
   autostartStatePath,
@@ -99,14 +99,12 @@ test('findYandexMusic picks the largest non-uninstall exe next to resources/app.
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('buildLaunchArgs exposes debugging only on localhost and adds profile when given', () => {
+test('buildLaunchArgs keeps only the local debugging port and adds profile when given', () => {
   assert.deepEqual(buildLaunchArgs({ port: 9333, profile: null }), [
     '--remote-debugging-port=9333',
-    '--remote-allow-origins=http://127.0.0.1:9333',
   ]);
   assert.deepEqual(buildLaunchArgs({ port: 9333, profile: 'C:\\Temp\\ym profile' }), [
     '--remote-debugging-port=9333',
-    '--remote-allow-origins=http://127.0.0.1:9333',
     '--user-data-dir=C:\\Temp\\ym profile',
   ]);
 });
@@ -129,7 +127,6 @@ test('launchApp unrefs the GUI process so a stopped host can exit while Music ke
   assert.equal(captured.exe, 'C:\\Fake\\music.exe');
   assert.deepEqual(captured.args, [
     '--remote-debugging-port=9333',
-    '--remote-allow-origins=http://127.0.0.1:9333',
     '--user-data-dir=C:\\Temp\\p',
   ]);
   assert.equal(captured.options.stdio, 'ignore');
@@ -377,6 +374,20 @@ test('buildVbs produces a watch variant with extra CLI flags', () => {
   const watch = buildVbsFromAutostart({ nodeExe: 'C:\\node.exe', cliJs: `${root}\\cli.js`, projectRoot: root, args: '--watch --hidden' });
   assert.ok(watch.includes('cli.js"" --watch --hidden", 0, False'));
   assert.equal(buildVbs, buildVbsFromAutostart, 'scripts/install-shortcut re-exports the shared builder');
+});
+
+test('removeStateFiles removes the host log and session lock after uninstall', () => {
+  const dir = tempDir('ymc-state-');
+  fs.writeFileSync(path.join(dir, 'host.log'), 'log');
+  fs.writeFileSync(path.join(dir, 'session.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'autostart.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'launch.vbs'), 'vbs');
+  const removed = removeStateFiles(dir);
+  assert.deepEqual(removed.map((file) => path.basename(file)).sort(), ['host.log', 'session.json']);
+  assert.equal(fs.existsSync(path.join(dir, 'host.log')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'session.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'autostart.json')), true, 'autostart state is kept to stop a running watcher');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('autostart state defaults to enabled and round-trips through autostart.json', () => {

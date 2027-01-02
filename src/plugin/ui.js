@@ -624,7 +624,7 @@ function viewTab(s) {
       <p class="hint" style="margin-top:9px">Фоновый наблюдатель в автозагрузке Windows ждёт запуск Яндекс Музыки и подключает плагин. Выключи, если хочешь запускать Customizer только ярлыком «Яндекс Музыка — Customizer».</p>
       <div class="danger-zone">
         <button type="button" class="btn btn-outline btn-sm btn-block" data-action="detach-customizer">Убрать Customizer из Яндекс Музыки</button>
-        <p class="hint" style="margin-top:7px">Закроет инструментированную Музыку и откроет её заново в исходном виде, автозапуск отключится. Ярлыки останутся на месте — запустить Customizer снова можно в любой момент ярлыком «Яндекс Музыка — Customizer» или включив автозапуск.</p>
+        <p class="hint" style="margin-top:7px">Закроет инструментированную Музыку, откроет её заново в исходном виде, отключит автозапуск и сотрёт следы Customizer в профиле Музыки (настройки, картинки, кэш текстов). Ярлыки останутся на месте — при повторном запуске Customizer начнётся с чистых настроек.</p>
       </div>
     </div>`;
 }

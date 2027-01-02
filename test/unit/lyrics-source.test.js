@@ -65,6 +65,8 @@ test('uses cached synced lyrics without network', async () => {
     'https://lrclib.net/api/search?artist_name=SODA%20LUV&track_name=%D0%AF%D0%9B%D0%A0%D0%A1%20(prod.%20by%20YG%20Woods%2C%208keey)',
   );
   assert.deepEqual(fetchImpl.calls[0].init.headers, { Accept: 'application/json' });
+  assert.equal(fetchImpl.calls[0].init.credentials, 'omit');
+  assert.equal(fetchImpl.calls[0].init.referrerPolicy, 'no-referrer');
   assert.ok(fetchImpl.calls[0].init.signal);
 
   const raw = await loadAssetBlob(LYRICS_CACHE_PREFIX + lyricsCacheKey(TRACK), env.deps.idb);

@@ -20,6 +20,7 @@ test('autostart setting is on by default, can be disabled in the View tab and pe
   await app.init();
   assert.deepEqual(app.getViewState().general, { autostart: true });
   assert.deepEqual(loadSettings(storage).general, { autostart: true });
+  assert.equal(JSON.parse(storage.getItem(SETTINGS_KEY)).general.autostart, true, 'defaults are persisted on first launch so the host can create the Startup shortcut');
 
   pressKey(env.win, 'KeyY', { ctrlKey: true, shiftKey: true });
   const root = shadowOf(app);
@@ -148,24 +149,83 @@ test('host polls plugin settings: disables autostart, then detaches by restartin
   assert.ok(autoCalls.sync.every((call) => call.enabled === false && call.stateDir === expectedStateDir));
   assert.ok(autoCalls.sync.every((call) => call.projectRoot.length > 0));
 
-  // Detach removes the new-document injection rule, closes the instrumented Music and
-  // starts a normal Music instance (no CDP) that outlives the host.
+  // Detach removes the new-document injection rule, wipes the plugin traces from the Yandex
+  // Music profile (localStorage ymc.*, IndexedDB ymc-assets, injected DOM), closes the
+  // instrumented Music and starts a normal Music instance (no CDP) that outlives the host.
   const removed = fakeClient.sent.find((m) => m.method === 'Page.removeScriptToEvaluateOnNewDocument');
   assert.deepEqual(removed.params, { identifier: 'script-1' });
-  // Only the local command cleanup runs in the page — no plugin source is evaluated again.
   const evaluated = fakeClient.sent.filter((m) => m.method === 'Runtime.evaluate');
   assert.equal(evaluated.length, 1);
-  assert.ok(evaluated[0].params.expression.includes("localStorage.removeItem('ymc.hostCommand.v1')"));
-  assert.ok(!evaluated[0].params.expression.includes('__YMC'));
+  assert.equal(evaluated[0].params.awaitPromise, true);
+  const wipeExpr = evaluated[0].params.expression;
+  for (const needle of [
+    'window.__YMC_APP__.destroy',
+    "key.indexOf('ymc.') === 0",
+    "indexedDB.deleteDatabase('ymc-assets')",
+    "document.querySelectorAll('.ymc-lyrics-open')",
+    "delete window.__YMC_APP__",
+  ]) {
+    assert.ok(wipeExpr.includes(needle), `trace wipe expression includes ${needle}`);
+  }
   assert.equal(calls.close.length, 2, 'startup check + close during detach');
   assert.equal(calls.close[1].timeoutMs, 3000);
   assert.deepEqual(calls.launchPlain, [{ exePath: 'C:\\Fake\\YM.exe' }]);
 
   assert.ok(logs.some((line) => /Автозапуск вместе с Яндекс Музыкой отключён/.test(line)));
+  assert.ok(logs.some((line) => /Следы Customizer в профиле Яндекс Музыки удалены/.test(line)));
   assert.ok(logs.some((line) => /Убрать Customizer из Яндекс Музыки/.test(line)));
   assert.ok(logs.some((line) => /Музыка перезапущена без плагина/.test(line)));
   assert.ok(logs.some((line) => /после команды из Customizer/.test(line)));
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('TRACE_WIPE_EXPRESSION wipes plugin storage, IndexedDB, DOM and globals but keeps other data', async () => {
+  const { TRACE_WIPE_EXPRESSION } = await import('../../src/host/cli.js');
+  const removed = [];
+  const dbRequests = [];
+  const destroyed = [];
+  const store = new Map([
+    ['ymc.settings.v1', '{}'],
+    ['ymc.hostCommand.v1', '{}'],
+    ['ymc.hostReply.v1', '{}'],
+    ['other.app', 'keep-me'],
+  ]);
+  const localStorage = {};
+  const writeStore = () => {
+    for (const key of Object.keys(localStorage)) delete localStorage[key];
+    for (const [key, value] of store) localStorage[key] = value;
+  };
+  writeStore();
+  Object.defineProperties(localStorage, {
+    getItem: { value: (key) => (store.has(key) ? store.get(key) : null) },
+    removeItem: { value: (key) => { store.delete(key); delete localStorage[key]; } },
+  });
+  const created = [];
+  const createNode = (name) => ({ name, get removed() { return created.includes(name); }, remove() { if (!created.includes(name)) created.push(name); } });
+  const nodes = [createNode('ymc-customizer'), createNode('style#ymc-theme'), createNode('ymc-backdrop')];
+  const document = {
+    querySelectorAll: () => nodes.filter((node) => !node.removed),
+    documentElement: { classList: { remove() {} } },
+  };
+  const indexedDB = {
+    deleteDatabase: (name) => {
+      dbRequests.push(name);
+      const request = {};
+      setTimeout(() => request.onsuccess && request.onsuccess(), 0);
+      return request;
+    },
+  };
+  const window = { __YMC_APP__: { destroy: () => destroyed.push(true) }, __YMC_LOADED__: true };
+  const sandbox = { window, document, localStorage, indexedDB, setTimeout, Object };
+  const fn = new Function('window', 'document', 'localStorage', 'indexedDB', 'setTimeout', 'Object', `return ${TRACE_WIPE_EXPRESSION}`);
+  const count = await fn(sandbox.window, sandbox.document, sandbox.localStorage, sandbox.indexedDB, sandbox.setTimeout, sandbox.Object);
+  assert.equal(count, 3);
+  assert.deepEqual([...store.keys()], ['other.app']);
+  assert.deepEqual(dbRequests, ['ymc-assets']);
+  assert.equal(destroyed.length, 1);
+  assert.equal(created.length, 3);
+  assert.equal('__YMC_APP__' in window, false);
+  assert.equal('__YMC_LOADED__' in window, false);
 });
 
 test('profile/test sessions never monitor or modify the real Startup autostart', async () => {

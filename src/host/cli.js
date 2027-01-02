@@ -99,6 +99,42 @@ function stopSignals(log, target = process) {
  */
 const PAGE_STATE_EXPRESSION = `JSON.stringify({ settings: localStorage.getItem('ymc.settings.v1'), command: localStorage.getItem('ymc.hostCommand.v1') })`;
 
+// Removes every trace the plugin leaves in the Yandex Music profile before Music is closed and
+// relaunched as a normal (non-instrumented) app: stops the running plugin, deletes `ymc.*`
+// localStorage keys and the `ymc-assets` IndexedDB (settings, uploaded images, lyrics cache),
+// removes injected nodes/styles and the debug globals. Best-effort: never throws.
+export const TRACE_WIPE_EXPRESSION = `(async () => {
+  try { window.__YMC_APP__ && window.__YMC_APP__.destroy && window.__YMC_APP__.destroy(); } catch (error) {}
+  let removedKeys = 0;
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.indexOf('ymc.') === 0) {
+        localStorage.removeItem(key);
+        removedKeys += 1;
+      }
+    }
+  } catch (error) {}
+  try {
+    await new Promise((resolve) => {
+      try {
+        const request = indexedDB.deleteDatabase('ymc-assets');
+        request.onsuccess = () => resolve();
+        request.onerror = () => resolve();
+        request.onblocked = () => resolve();
+        setTimeout(resolve, 500);
+      } catch (error) { resolve(); }
+    });
+  } catch (error) {}
+  try {
+    const selectors = ['ymc-customizer', 'ymc-backdrop', '[data-ymc-launcher]', '[data-ymc-lyrics]', '[data-ymc-lyrics-toggle]', '[data-ymc-lyrics-panel]', 'style#ymc-theme', 'style#ymc-bg', 'style#ymc-hidden', 'style#ymc-surfaces', 'style#ymc-move', 'style#ymc-move-preview', 'style#ymc-launcher', 'style#ymc-lyrics-style'];
+    for (const selector of selectors) document.querySelectorAll(selector).forEach((node) => node.remove());
+  } catch (error) {}
+  try { document.documentElement.classList.remove('ymc-app-bg'); } catch (error) {}
+  try { document.querySelectorAll('.ymc-lyrics-open').forEach((node) => node.classList.remove('ymc-lyrics-open')); } catch (error) {}
+  try { delete window.__YMC_APP__; delete window.__YMC_LOADED__; } catch (error) {}
+  return removedKeys;
+})()`;
+
 export async function supervise({
   port,
   source,
@@ -604,9 +640,11 @@ async function runSession(opts, deps, ctx) {
         }
         try {
           await client?.send?.('Runtime.evaluate', {
-            expression: `(() => { try { localStorage.removeItem('ymc.hostCommand.v1'); return true; } catch { return false; } })()`,
+            expression: TRACE_WIPE_EXPRESSION,
+            awaitPromise: true,
             returnByValue: true,
           });
+          log('Следы Customizer в профиле Яндекс Музыки удалены');
         } catch {
           // The page may already be unavailable; the plugin also clears stale commands on init.
         }

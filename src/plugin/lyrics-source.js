@@ -99,6 +99,8 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
       const response = await doFetch(url, {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
       });
       if (!response || !response.ok) {
         return { ok: false, status: response?.status ?? 0 };

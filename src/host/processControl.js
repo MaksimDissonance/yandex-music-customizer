@@ -3,10 +3,9 @@ import net from 'node:net';
 import path from 'node:path';
 
 export function buildLaunchArgs({ port, profile = null }) {
-  const args = [
-    `--remote-debugging-port=${port}`,
-    `--remote-allow-origins=http://127.0.0.1:${port}`,
-  ];
+  // Only the debugging port is passed: the local CDP client connects without an Origin header,
+  // so no extra "allow origins" flag is needed (fewer unusual launch arguments in the process).
+  const args = [`--remote-debugging-port=${port}`];
   if (profile) args.push(`--user-data-dir=${profile}`);
   return args;
 }

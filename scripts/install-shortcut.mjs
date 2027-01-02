@@ -137,7 +137,25 @@ export async function uninstallShortcut({ env = process.env, consoleImpl = conso
   const removed = output.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith('removed='));
   for (const line of removed) consoleImpl.log(`Удалено: ${line.slice('removed='.length)}`);
   if (removed.length === 0) consoleImpl.log('Ярлыки Customizer не найдены — удалять нечего.');
+  for (const file of removeStateFiles(stateDir)) consoleImpl.log(`Удалено: ${file}`);
   return { removed: removed.map((line) => line.slice('removed='.length)) };
+}
+
+/** Removes local service leftovers (session lock and log) outside the Yandex Music profile. */
+export function removeStateFiles(stateDir) {
+  const removed = [];
+  for (const name of ['session.json', 'host.log']) {
+    const file = path.join(stateDir, name);
+    try {
+      if (fs.existsSync(file)) {
+        fs.unlinkSync(file);
+        removed.push(file);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
 }
 
 const invokedDirectly = (() => {

@@ -156,6 +156,9 @@ export class Customizer {
       // Storage may be unavailable; the host also clears the command when handling it.
     }
     this.settings = loadSettings(this.storage);
+    // Persist defaults on first launch (also after the trace wipe): the host monitor reads
+    // these settings to create the Startup shortcut, so the default autostart=true must be saved.
+    saveSettings(this.settings, this.storage);
     this._ensureBackdrop();
     this._applyTheme();
     await this._loadBackgroundFromStorage();
@@ -408,7 +411,7 @@ export class Customizer {
     }
     this.message = {
       type: 'success',
-      text: 'Customizer убирается из Яндекс Музыки: Музыка перезапустится без плагина, автозапуск отключён. Запустить снова — ярлык «Яндекс Музыка — Customizer».',
+      text: 'Customizer убирается из Яндекс Музыки: Музыка перезапустится без плагина, автозапуск отключён, а следы Customizer в профиле Музыки (настройки, картинки, кэш) будут удалены. Запустить снова — ярлык «Яндекс Музыка — Customizer» (настройки начнутся с чистых).',
     };
     this._save();
     this.ui?.render();
