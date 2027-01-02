@@ -242,7 +242,7 @@ test('background video fades out and pauses with the track, then resumes on play
     await new Promise((resolve) => setTimeout(resolve, 220));
     assert.equal(app._isTrackPlaying(), false);
     assert.equal(video.getAttribute('data-ymc-video-paused'), '');
-    assert.equal(pauseCalls, 1, 'video is paused too');
+    assert.ok(pauseCalls >= 1, 'video is paused too');
     assert.equal(playCalls, 0);
 
     // App-wide mode keeps the video paused/faded while the track is paused.
@@ -270,6 +270,81 @@ test('background video fades out and pauses with the track, then resumes on play
     const wrapVideo = root.querySelector('ymc-video-backdrop video');
     assert.ok(wrapVideo);
     assert.equal(wrapVideo.hasAttribute('data-ymc-video-paused'), false);
+  } finally {
+    app.destroy();
+    await cleanTrack(track.key);
+  }
+});
+
+test('background video seeks to the track position and stays in sync on play and seek', async () => {
+  const track = makeTrack(17);
+  const html = `<div class="FullscreenPlayerDesktop_root___x">
+    <div class="FullscreenPlayerDesktopContent_root__x">
+      <button type="button" aria-label="Воспроизведение">Play</button>
+    </div>
+  </div>
+  <div data-test-id="PLAYERBAR_DESKTOP">
+    <div data-test-id="TIMECODE_WRAPPER" style="--track-progress: 32.70836154633796%">
+      <input type="range" aria-label="Управление таймкодом" max="130" value="43">
+    </div>
+  </div>`;
+  const { env, app } = await setup({ tracks: [track], html });
+  try {
+    await app.assignTrackBackground(videoFile(env));
+    const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+    const video = root.querySelector('ymc-video-backdrop video');
+    assert.ok(video);
+    assert.equal(video.getAttribute('data-ymc-video-paused'), '', 'fixture track is paused');
+    Object.defineProperty(video, 'duration', { value: 129.4, configurable: true });
+    let currentTime = 0;
+    Object.defineProperty(video, 'currentTime', {
+      get: () => currentTime,
+      set: (value) => { currentTime = value; },
+      configurable: true,
+    });
+    let playCalls = 0;
+    video.play = () => { playCalls += 1; return Promise.resolve(); };
+    video.pause = () => {};
+
+    const progress = app._readTrackProgress();
+    assert.ok(Math.abs(progress.positionSec - 42.521) < 0.01);
+    assert.equal(progress.durationSec, 130);
+
+    app._syncVideoFromState();
+    assert.ok(Math.abs(currentTime - 42.521) < 0.01, 'paused video aligns to the track position');
+    assert.equal(video.loop, false, 'full-song video stops looping so the end of the clip does not flash');
+    assert.equal(playCalls, 0);
+
+    const button = root.querySelector('button[aria-label="Воспроизведение"]');
+    button.setAttribute('aria-label', 'Пауза');
+    app._syncVideoFromState();
+    assert.equal(video.hasAttribute('data-ymc-video-paused'), false);
+    assert.equal(playCalls, 1);
+    assert.ok(Math.abs(currentTime - 42.521) < 0.01, 'video starts from the same place as the song');
+
+    // Seek while playing: 25% of 130 s = 32.5 s.
+    env.doc.querySelector('[data-test-id="TIMECODE_WRAPPER"]').style.setProperty('--track-progress', '25%');
+    app._syncVideoFromState();
+    assert.ok(Math.abs(currentTime - 32.5) < 0.01);
+    // Small drift below the tolerance is left alone to avoid jitter from the 4 Hz progress updates.
+    currentTime = 32.8;
+    app._syncVideoFromState();
+    assert.equal(currentTime, 32.8);
+
+    // A short loop clip stays looping and is mapped modulo its own duration.
+    Object.defineProperty(video, 'duration', { value: 30, configurable: true });
+    currentTime = 0;
+    app._syncVideoFromState();
+    assert.equal(video.loop, true);
+    assert.ok(Math.abs(currentTime - (32.5 % 30)) < 0.01);
+
+    // Fallback to the timecode input value when the progress style is missing.
+    env.doc.querySelector('[data-test-id="TIMECODE_WRAPPER"]').style.removeProperty('--track-progress');
+    env.doc.querySelector('input[aria-label="Управление таймкодом"]').value = '10';
+    Object.defineProperty(video, 'duration', { value: 129.4, configurable: true });
+    currentTime = 0;
+    app._syncVideoFromState();
+    assert.ok(Math.abs(currentTime - 10) < 0.01);
   } finally {
     app.destroy();
     await cleanTrack(track.key);

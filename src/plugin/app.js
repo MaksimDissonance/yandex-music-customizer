@@ -152,6 +152,18 @@ export class Customizer {
       this._updateVibeTop();
       this._syncTriggerPosition();
     };
+    this._timecodeSyncTimer = null;
+    this._onTimecodeInput = (event) => {
+      const target = event?.target;
+      if (!target?.matches?.('input[aria-label="Управление таймкодом"]')) return;
+      this._syncVideoFromState();
+      if (this._timecodeSyncTimer) clearTimeout(this._timecodeSyncTimer);
+      this._timecodeSyncTimer = setTimeout(() => {
+        this._timecodeSyncTimer = null;
+        if (!this._destroyed) this._syncVideoFromState();
+      }, 120);
+      this._timecodeSyncTimer?.unref?.();
+    };
   }
 
   async init() {
@@ -187,6 +199,8 @@ export class Customizer {
     this.doc.addEventListener('keydown', this._onKeyDown, true);
     this.doc.addEventListener('dragover', this._onDragOver);
     this.doc.addEventListener('drop', this._onDrop);
+    this.doc.addEventListener('input', this._onTimecodeInput, true);
+    this.doc.addEventListener('change', this._onTimecodeInput, true);
     this.win?.addEventListener?.('resize', this._onResize);
     this._startTrackTracking();
   }
@@ -200,6 +214,12 @@ export class Customizer {
     this.doc.removeEventListener('keydown', this._onKeyDown, true);
     this.doc.removeEventListener('dragover', this._onDragOver);
     this.doc.removeEventListener('drop', this._onDrop);
+    this.doc.removeEventListener('input', this._onTimecodeInput, true);
+    this.doc.removeEventListener('change', this._onTimecodeInput, true);
+    if (this._timecodeSyncTimer) {
+      clearTimeout(this._timecodeSyncTimer);
+      this._timecodeSyncTimer = null;
+    }
     this.win?.removeEventListener?.('resize', this._onResize);
     this.doc.documentElement.style.removeProperty('--ymc-vibe-top');
     this._syncBackgroundVideo(null, null, false);
@@ -1321,7 +1341,22 @@ export class Customizer {
     try {
       const MutationObserverCtor = this.win?.MutationObserver ?? globalThis.MutationObserver;
       if (typeof MutationObserverCtor === 'function' && this.doc.body) {
-        this.trackObserver = new MutationObserverCtor(() => this._scheduleTrackCheck());
+        const playbackControlSelector = 'button[aria-label="Пауза"], button[aria-label="Воспроизведение"], [data-test-id="PLAY_BUTTON"], [data-test-id="PAUSE_BUTTON"]';
+        this.trackObserver = new MutationObserverCtor((records) => {
+          const playbackChanged = (records ?? []).some((record) => {
+            if (record.type === 'attributes') return record.target?.matches?.(playbackControlSelector);
+            if (record.type !== 'childList') return false;
+            for (const node of [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])]) {
+              if (node?.nodeType !== 1) continue;
+              if (node.matches?.(playbackControlSelector) || node.querySelector?.(playbackControlSelector)) return true;
+            }
+            return false;
+          });
+          // React swaps the play/pause aria-label right after a click; sync the background
+          // video immediately instead of waiting for the debounced track poll.
+          if (playbackChanged) this._syncVideoFromState();
+          this._scheduleTrackCheck();
+        });
         this.trackObserver.observe(this.doc.body, {
           childList: true,
           subtree: true,
@@ -2227,6 +2262,9 @@ export class Customizer {
     video.loop = true;
     video.autoplay = true;
     video.playsInline = true;
+    video.addEventListener('loadedmetadata', () => {
+      if (!this._destroyed) this._syncVideoFromState();
+    });
     return video;
   }
 
@@ -2261,15 +2299,57 @@ export class Customizer {
     return true;
   }
 
-  _applyBackgroundVideoPlayback(video, playing) {
+  _readTrackProgress() {
+    const input = this.doc.querySelector?.('input[aria-label="Управление таймкодом"]');
+    const max = parseFloat(input?.max ?? input?.getAttribute?.('max') ?? '');
+    const durationSec = Number.isFinite(max) && max > 0 ? max : null;
+    const wrapper = input?.closest?.('[data-test-id="TIMECODE_WRAPPER"]')
+      ?? this.doc.querySelector?.('[data-test-id="TIMECODE_WRAPPER"]');
+    const percent = parseFloat(wrapper?.style?.getPropertyValue?.('--track-progress') ?? '');
+    if (Number.isFinite(percent) && durationSec != null) {
+      const positionSec = Math.min(durationSec, Math.max(0, (percent / 100) * durationSec));
+      return { positionSec, durationSec };
+    }
+    const value = parseFloat(input?.value ?? '');
+    if (Number.isFinite(value)) return { positionSec: Math.max(0, value), durationSec };
+    return { positionSec: null, durationSec };
+  }
+
+  _syncBackgroundVideoTime(video, playing, clock) {
+    if (!video || !clock || !Number.isFinite(clock.positionSec)) return;
+    const duration = video.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const trackDuration = clock.durationSec;
+    const fullLength = Number.isFinite(trackDuration) && trackDuration > 0
+      && duration >= trackDuration - 2;
+    if (fullLength) {
+      if (video.loop) video.loop = false;
+    } else if (!video.loop) {
+      video.loop = true;
+    }
+    const target = fullLength
+      ? Math.min(clock.positionSec, Math.max(0, duration - 0.05))
+      : clock.positionSec % duration;
+    const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    let diff = Math.abs(current - target);
+    if (!fullLength) diff = Math.min(diff, Math.abs(diff - duration));
+    const tolerance = playing ? 0.6 : 0.05;
+    if (diff > tolerance) {
+      try { video.currentTime = target; } catch { /* media not ready yet; loadedmetadata retries */ }
+    }
+  }
+
+  _applyBackgroundVideoPlayback(video, playing, clock = this._readTrackProgress()) {
     if (!video) return;
     if (playing) {
       video.removeAttribute?.('data-ymc-video-paused');
+      this._syncBackgroundVideoTime(video, true, clock);
       this._playBackgroundVideo(video);
     } else {
       if (video.getAttribute?.('data-ymc-video-paused') !== '') {
         video.setAttribute?.('data-ymc-video-paused', '');
       }
+      this._syncBackgroundVideoTime(video, false, clock);
       this._stopBackgroundVideo(video);
     }
   }
@@ -2286,6 +2366,7 @@ export class Customizer {
     const url = active ? eff.url : null;
     const fit = ({ cover: 'cover', contain: 'contain', stretch: 'fill' })[bg?.fit] ?? 'cover';
     const playing = this._isTrackPlaying();
+    const clock = this._readTrackProgress();
 
     const backdrop = this.backdrop;
     if (backdrop) {
@@ -2300,7 +2381,7 @@ export class Customizer {
           try { video.load?.(); } catch { /* ignore */ }
         }
         video.style.objectFit = fit;
-        this._applyBackgroundVideoPlayback(video, playing);
+        this._applyBackgroundVideoPlayback(video, playing, clock);
       } else if (video) {
         this._stopBackgroundVideo(video);
         video.remove();
@@ -2325,7 +2406,7 @@ export class Customizer {
             try { video.load?.(); } catch { /* ignore */ }
           }
           video.style.objectFit = fit;
-          this._applyBackgroundVideoPlayback(video, playing);
+          this._applyBackgroundVideoPlayback(video, playing, clock);
         }
         for (const other of wrappers) {
           if (other !== wrap) {
