@@ -387,9 +387,9 @@ test('matches native open-panel layout CSS', () => {
 
 test('lyrics typography and animation match native SyncLyrics', () => {
   assert.ok(LYRICS_CSS.includes('font-family:"YSMusic Headline", "YS Text", sans-serif;'), 'native headline font');
-  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*font-size:32px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*font-size:35px/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*font-weight:700/);
-  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*line-height:40px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*line-height:44px/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*letter-spacing:-0\.08px/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*color:#e6e6e6/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*padding:0 64px/);
