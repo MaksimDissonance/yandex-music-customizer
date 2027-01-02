@@ -3,7 +3,8 @@ import { lyricsCacheKey, pickLineIndex, estimatePlaybackMs } from './lyrics.js';
 export const LYRICS_STYLE_ID = 'ymc-lyrics-style';
 
 export const LYRICS_CSS = `
-.ymc-lyrics-panel{position:absolute; top:0; right:0; width:50%; height:100%; display:flex; flex-direction:column; padding:96px 44px 72px; box-sizing:border-box; color:#fff; pointer-events:none; z-index:5;}
+.ymc-lyrics-panel{position:absolute; top:0; left:0; width:50%; height:100%; transform: translate(calc(50dvw - var(--fullscreen-player-additional-content-indent-px, 44px)), 0); display:flex; flex-direction:column; padding:96px 44px 72px; box-sizing:border-box; color:#fff; pointer-events:none; z-index:5;}
+.ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]{transition: transform .35s ease; transform: translate(calc(25dvw - var(--fullscreen-player-content-size-px, 482px) / 2), calc(50dvh - var(--fullscreen-player-height-px, 510px) / 2)) !important;}
 .ymc-lyrics-scroll{position:relative; flex:1; overflow:hidden}
 .ymc-lyrics-list{position:absolute; left:0; right:0; top:0; display:flex; flex-direction:column; align-items:center; gap:26px; text-align:center; transition:transform .5s cubic-bezier(.2,.7,.2,1)}
 .ymc-lyrics-line{font-size:24px; font-weight:700; line-height:1.2; color:rgba(255,255,255,.35); transition:color .25s, opacity .25s}
@@ -19,11 +20,12 @@ export const LYRICS_CSS = `
 .ymc-lyrics-footer{display:flex; justify-content:center; gap:12px; font-size:12px; color:rgba(255,255,255,.45)}
 .ymc-lyrics-panel[hidden]{display:none}
 .ymc-lyrics-panel.is-hidden{display:none;}
-@media (prefers-reduced-motion: reduce){.ymc-lyrics-list{transition:none}}
+@media (prefers-reduced-motion: reduce){.ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]{transition:none}.ymc-lyrics-list{transition:none}}
 `;
 
 const PLAYER_ROOT_SELECTOR = '[class*="FullscreenPlayerDesktop_root"]';
 const CONTROLS_SELECTOR = '[class*="FullscreenPlayerDesktopControls_root"]';
+const CONTENT_ROOT_SELECTOR = '[class*="FullscreenPlayerDesktopContent_root"]';
 const NATIVE_BUTTON_SELECTOR = '[class*="syncLyricsButton"]';
 const QUEUE_SELECTOR = '[class*="PlayQueue_root"]';
 const TIME_INPUT_SELECTOR = 'input[aria-label="Управление таймкодом"]';
@@ -92,6 +94,7 @@ export function createLyricsUi({
   let observer = null;
   let debounceTimer = null;
   let tickTimer = null;
+  let openRoot = null;
 
   const nowFn = typeof now === 'function' ? now : () => Date.now();
 
@@ -339,11 +342,28 @@ export function createLyricsUi({
     }
   }
 
+  function setOpenRootClass(root, active) {
+    if (openRoot && openRoot !== root) {
+      openRoot.classList.remove('ymc-lyrics-open');
+      openRoot = null;
+    }
+    if (!root) return;
+    if (active) {
+      if (!root.classList.contains('ymc-lyrics-open')) root.classList.add('ymc-lyrics-open');
+      openRoot = root;
+    } else {
+      if (root.classList.contains('ymc-lyrics-open')) root.classList.remove('ymc-lyrics-open');
+      if (openRoot === root) openRoot = null;
+    }
+  }
+
   function ensurePanel(root) {
     if (!panel) buildPanel();
-    if (panel.parentElement !== root) {
+    const contentRoot = root.querySelector(CONTENT_ROOT_SELECTOR);
+    const host = contentRoot ?? root;
+    if (panel.parentElement !== host) {
       try {
-        root.appendChild(panel);
+        host.appendChild(panel);
         activeApplied = null;
       } catch {
         // Retry on the next refresh if the player node was replaced mid-update.
@@ -353,6 +373,7 @@ export function createLyricsUi({
     if (panel.hidden !== hide) panel.hidden = hide;
     if (panel.classList.contains('is-hidden') !== hide) panel.classList.toggle('is-hidden', hide);
     renderPanel();
+    setOpenRootClass(root, panel.parentElement === host && !hide);
   }
 
   function stopTickTimer() {
@@ -386,12 +407,14 @@ export function createLyricsUi({
       button?.remove();
       panel?.remove();
       stopTickTimer();
+      setOpenRootClass(null, false);
       return;
     }
     if (root.querySelector(NATIVE_BUTTON_SELECTOR)) {
       button?.remove();
       panel?.remove();
       stopTickTimer();
+      setOpenRootClass(root, false);
       return;
     }
     ensureButton(root);
@@ -399,6 +422,7 @@ export function createLyricsUi({
       ensurePanel(root);
     } else {
       panel?.remove();
+      setOpenRootClass(root, false);
     }
     updateTickTimer(root);
   }
@@ -542,6 +566,10 @@ export function createLyricsUi({
       debounceTimer = null;
     }
     stopTickTimer();
+    setOpenRootClass(null, false);
+    try {
+      doc?.querySelectorAll?.('.ymc-lyrics-open').forEach((el) => el.classList.remove('ymc-lyrics-open'));
+    } catch { /* ignore */ }
     try { observer?.disconnect(); } catch { /* ignore */ }
     observer = null;
     button?.remove();

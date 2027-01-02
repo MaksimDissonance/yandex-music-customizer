@@ -7,10 +7,15 @@ import { lyricsCacheKey } from '../../src/plugin/lyrics.js';
 const TRACK_A = { key: 'a', artist: 'SODA LUV', title: 'ЯЛРС' };
 const TRACK_B = { key: 'b', artist: 'Другой', title: 'Трек' };
 
-function playerHtml({ native = false, playing = false, queue = false, time = '10', max = '200' } = {}) {
-  return `<div class="FullscreenPlayerDesktop_root___x">
-    <div class="FullscreenPlayerDesktopContent_root__a">
-      <div class="FullscreenPlayerDesktopControls_root__b">
+function playerHtml({
+  native = false,
+  playing = false,
+  queue = false,
+  time = '10',
+  max = '200',
+  content = true,
+} = {}) {
+  const controls = `<div class="FullscreenPlayerDesktopControls_root__b">
         <button aria-label="Очередь воспроизведения" class="_root_size_l_1 _root_size_l_2mlxb_83"></button>
         <div class="SonataFullscreenControlsDesktop_root__c">
           <button aria-label="${playing ? 'Пауза' : 'Воспроизведение'}"></button>
@@ -22,8 +27,9 @@ function playerHtml({ native = false, playing = false, queue = false, time = '10
         <div class="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper__x">
           <button aria-label="Нравится" class="_root_size_l_1 _root_secondary_default_2mlxb_330 _root_radius_xxxl_2mlxb_38 _root_size_l_2mlxb_83 likeButton_root__x"></button>
         </div>
-      </div>
-    </div>
+      </div>`;
+  return `<div class="FullscreenPlayerDesktop_root___x">
+    ${content ? `<div class="FullscreenPlayerDesktopContent_root__a">${controls}</div>` : controls}
     ${queue ? '<div class="PlayQueue_root__x"></div>' : ''}
     <input type="range" aria-label="Управление таймкодом" value="${time}" max="${max}">
   </div>`;
@@ -103,6 +109,11 @@ test('shows toggle only without native sync lyrics and toggles panel', async (t)
   button.click();
   const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
   assert.ok(panel, 'click opens the panel');
+  assert.equal(
+    panel.parentElement,
+    env.doc.querySelector('[class*="FullscreenPlayerDesktopContent_root"]'),
+    'panel is appended into the content root to inherit player CSS vars',
+  );
   assert.equal(panel.getAttribute('role'), 'region');
   assert.equal(panel.getAttribute('aria-label'), 'Текст песни');
   assert.equal(button.getAttribute('aria-pressed'), 'true');
@@ -178,6 +189,106 @@ test('survives insertion failures and appends when like button is missing', asyn
   assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button);
   assert.equal(button.parentElement, controls);
   assert.equal(controls.lastElementChild, button, 'without like button the toggle is appended');
+});
+
+test('appends panel into content root and falls back to fullscreen root without it', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const ui = createUi(env, fakeService(() => SYNCED));
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const content = env.doc.querySelector('[class*="FullscreenPlayerDesktopContent_root"]');
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.equal(panel.parentElement, content);
+  assert.notEqual(panel.parentElement, env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]'));
+
+  const fallbackEnv = createTestEnv({ html: playerHtml({ content: false }) });
+  const fallbackUi = createUi(fallbackEnv, fakeService(() => SYNCED));
+  t.after(() => fallbackUi.destroy());
+  fallbackUi.onTrackChange(TRACK_A);
+  await flush();
+  fallbackEnv.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const fallbackRoot = fallbackEnv.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  const fallbackPanel = fallbackEnv.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.equal(fallbackPanel.parentElement, fallbackRoot, 'falls back to fullscreen root');
+});
+
+test('toggles ymc-lyrics-open on fullscreen root with panel visibility', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const ui = createUi(env, fakeService(() => SYNCED));
+  const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false);
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false, 'closed panel does not move the content');
+
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), true, 'open visible panel moves the content');
+  assert.equal(ui.getState().visible, true);
+
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false, 'closed panel removes the class');
+  assert.equal(ui.getState().visible, false);
+
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), true);
+
+  const native = env.doc.createElement('button');
+  native.className = 'FullscreenPlayerDesktopControls_syncLyricsButton__x';
+  controls.appendChild(native);
+  ui.refresh();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false, 'native sync lyrics removes the class');
+  assert.equal(ui.getState().visible, false);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+  native.remove();
+
+  ui.refresh();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), true, 'panel returns when native button disappears');
+
+  const queue = env.doc.createElement('div');
+  queue.className = 'PlayQueue_root__x';
+  root.appendChild(queue);
+  ui.refresh();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]').hidden, true);
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false, 'queue hide removes the class');
+  assert.equal(ui.getState().visible, false);
+  queue.remove();
+  ui.refresh();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), true, 'queue close restores the class');
+
+  ui.destroy();
+  assert.equal(root.classList.contains('ymc-lyrics-open'), false, 'destroy removes the class');
+
+  const absentEnv = createTestEnv({ html: playerHtml() });
+  const absentUi = createUi(absentEnv, fakeService(() => SYNCED));
+  t.after(() => absentUi.destroy());
+  const absentRoot = absentEnv.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  absentUi.onTrackChange(TRACK_A);
+  await flush();
+  absentEnv.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  assert.equal(absentRoot.classList.contains('ymc-lyrics-open'), true);
+  absentRoot.remove();
+  absentUi.refresh();
+  assert.equal(absentRoot.classList.contains('ymc-lyrics-open'), false, 'missing fullscreen removes the class');
+  assert.equal(absentUi.getState().visible, false);
+});
+
+test('matches native open-panel layout CSS', () => {
+  assert.ok(LYRICS_CSS.includes(
+    '.ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]',
+  ));
+  assert.ok(LYRICS_CSS.includes(
+    'transform: translate(calc(25dvw - var(--fullscreen-player-content-size-px, 482px) / 2), calc(50dvh - var(--fullscreen-player-height-px, 510px) / 2)) !important;',
+  ));
+  assert.match(LYRICS_CSS, /transition:\s*transform \.35s ease/);
+  assert.ok(LYRICS_CSS.includes(
+    'transform: translate(calc(50dvw - var(--fullscreen-player-additional-content-indent-px, 44px)), 0);',
+  ));
+  assert.match(LYRICS_CSS, /prefers-reduced-motion: reduce\)\{[^}]*FullscreenPlayerDesktopContent_fullscreenContent/);
 });
 
 test('renders loading, approximate note and source', async (t) => {
@@ -371,7 +482,7 @@ test('restores toggle and panel after re-render without insertion loop', async (
   await flush();
   env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
   const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
-  const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  const content = env.doc.querySelector('[class*="FullscreenPlayerDesktopContent_root"]');
   const likesWrapper = controls.querySelector('[class*="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper"]');
   const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
   const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
@@ -386,15 +497,15 @@ test('restores toggle and panel after re-render without insertion loop', async (
   assert.equal(button.parentElement, controls);
   assert.equal(button.nextElementSibling, likesWrapper);
   assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), panel);
-  assert.equal(panel.parentElement, root);
+  assert.equal(panel.parentElement, content);
 
   let inserts = 0;
   const origInsert = controls.insertBefore.bind(controls);
   const origAppend = controls.appendChild.bind(controls);
   controls.insertBefore = (...args) => { inserts += 1; return origInsert(...args); };
   controls.appendChild = (...args) => { inserts += 1; return origAppend(...args); };
-  const origRootAppend = root.appendChild.bind(root);
-  root.appendChild = (...args) => { inserts += 1; return origRootAppend(...args); };
+  const origContentAppend = content.appendChild.bind(content);
+  content.appendChild = (...args) => { inserts += 1; return origContentAppend(...args); };
   ui.refresh();
   ui.refresh();
   assert.equal(inserts, 0, 'stable refresh never re-inserts button or panel');
