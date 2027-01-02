@@ -2254,6 +2254,7 @@ export class Customizer {
     video.setAttribute('loop', '');
     video.setAttribute('autoplay', '');
     video.setAttribute('playsinline', '');
+    video.setAttribute('preload', 'auto');
     video.setAttribute('disablepictureinpicture', '');
     video.setAttribute('aria-hidden', 'true');
     video.tabIndex = -1;
@@ -2333,7 +2334,7 @@ export class Customizer {
     const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     let diff = Math.abs(current - target);
     if (!fullLength) diff = Math.min(diff, Math.abs(diff - duration));
-    const tolerance = playing ? 0.6 : 0.05;
+    const tolerance = playing ? 0.9 : 0.05;
     if (diff > tolerance) {
       try { video.currentTime = target; } catch { /* media not ready yet; loadedmetadata retries */ }
     }
@@ -2344,7 +2345,13 @@ export class Customizer {
     if (playing) {
       video.removeAttribute?.('data-ymc-video-paused');
       this._syncBackgroundVideoTime(video, true, clock);
-      this._playBackgroundVideo(video);
+      // If we still need to seek into a not-yet-loaded video, wait for loadedmetadata
+      // (which calls back here) instead of flashing from 0 and seeking right after play().
+      const waitingForMetadata = Number.isFinite(clock?.positionSec)
+        && clock.positionSec > 0.5
+        && video.readyState < 1
+        && !Number.isFinite(video.duration);
+      if (!waitingForMetadata && video.paused) this._playBackgroundVideo(video);
     } else {
       if (video.getAttribute?.('data-ymc-video-paused') !== '') {
         video.setAttribute?.('data-ymc-video-paused', '');

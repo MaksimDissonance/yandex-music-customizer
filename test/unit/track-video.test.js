@@ -79,7 +79,7 @@ test('videoBackgroundCss renders video rules for player-only and app-wide modes'
   assert.ok(playerOnly.includes('ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;background-color:#000;}'));
   assert.ok(playerOnly.includes('[class*="FullscreenPlayerDesktop_root"]{isolation:isolate;background-color:transparent!important;background-image:none!important;}'));
   assert.ok(playerOnly.includes('ymc-video-backdrop video,ymc-backdrop video{'));
-  assert.ok(playerOnly.includes('opacity:1;transition:opacity .6s ease;will-change:opacity;}'));
+  assert.ok(playerOnly.includes('opacity:1;transition:opacity .6s ease;}'));
   assert.ok(playerOnly.includes('ymc-video-backdrop video[data-ymc-video-paused],ymc-backdrop video[data-ymc-video-paused]{opacity:0;}'));
   assert.ok(playerOnly.includes('SyncLyrics_content"]::after{display:none!important;}'));
   assert.ok(!playerOnly.includes('html.ymc-app-bg'));
@@ -123,6 +123,7 @@ test('assigning a video stores it and renders a muted looping video in the fulls
     assert.equal(video.hasAttribute('muted'), true);
     assert.equal(video.hasAttribute('loop'), true);
     assert.equal(video.hasAttribute('autoplay'), true);
+    assert.equal(video.getAttribute('preload'), 'auto');
     assert.equal(video.style.objectFit, 'cover');
     assert.equal(env.doc.querySelector('ymc-backdrop video'), null);
 
