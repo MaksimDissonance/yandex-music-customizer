@@ -393,13 +393,13 @@ test('lyrics typography and animation match native SyncLyrics', () => {
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*letter-spacing:-0\.08px/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*color:#e6e6e6/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*padding:0 64px/);
-  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*transition:transform \.3s ease, opacity \.3s ease/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*transition:transform \.45s ease, opacity \.45s ease/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-active\{opacity:1; transform:scale\(1\.2\);\}/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-next\{opacity:\.3\}/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*opacity:\.1/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-past\{opacity:0\}/);
   assert.match(LYRICS_CSS, /\.ymc-lyrics-list\{[^}]*gap:32px/);
-  assert.match(LYRICS_CSS, /\.ymc-lyrics-list\{[^}]*transition:transform \.3s ease/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-list\{[^}]*transition:transform \.45s ease/);
 });
 
 test('renders loading, approximate note and source', async (t) => {
