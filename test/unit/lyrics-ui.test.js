@@ -380,7 +380,26 @@ test('matches native open-panel layout CSS', () => {
   assert.ok(LYRICS_CSS.includes(
     'transform: translate(calc(50dvw - var(--fullscreen-player-additional-content-indent-px, 44px)), 0);',
   ));
-  assert.match(LYRICS_CSS, /prefers-reduced-motion: reduce\)\{[^}]*FullscreenPlayerDesktopContent_fullscreenContent/);
+  // Native Swiper animates lyrics even when Windows has "reduced motion" enabled; do not
+  // disable transitions via prefers-reduced-motion, otherwise lines jump abruptly.
+  assert.ok(!LYRICS_CSS.includes('prefers-reduced-motion'));
+});
+
+test('lyrics typography and animation match native SyncLyrics', () => {
+  assert.ok(LYRICS_CSS.includes('font-family:"YSMusic Headline", "YS Text", sans-serif;'), 'native headline font');
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*font-size:32px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*font-weight:700/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*line-height:40px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*letter-spacing:-0\.08px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*color:#e6e6e6/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*padding:0 64px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*transition:transform \.3s ease, opacity \.3s ease/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-active\{opacity:1; transform:scale\(1\.2\);\}/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-next\{opacity:\.3\}/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\{[^}]*opacity:\.1/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-line\.is-past\{opacity:0\}/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-list\{[^}]*gap:32px/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-list\{[^}]*transition:transform \.3s ease/);
 });
 
 test('renders loading, approximate note and source', async (t) => {
@@ -479,8 +498,8 @@ test('centers the active line using scroll and line geometry', async (t) => {
 
   ui.tick();
   assert.equal(panel.querySelector('.ymc-lyrics-line.is-active').textContent, 'Вторая строка');
-  // 300 / 2 - (70 + 40 / 2) = 60
-  assert.equal(list.style.transform, 'translate3d(0, 60px, 0)');
+  // 300 * 0.4 - 70 = 50 (native SyncLyrics inset-top 40vh)
+  assert.equal(list.style.transform, 'translate3d(0, 50px, 0)');
 });
 
 test('shows not found with retry that forces a fresh request', async (t) => {

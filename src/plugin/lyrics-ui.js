@@ -3,24 +3,26 @@ import { lyricsCacheKey, pickLineIndex, estimatePlaybackMs, hasPlayerMarkup } fr
 export const LYRICS_STYLE_ID = 'ymc-lyrics-style';
 
 export const LYRICS_CSS = `
-.ymc-lyrics-panel{position:absolute; top:0; left:0; width:50%; height:100%; transform: translate(calc(50dvw - var(--fullscreen-player-additional-content-indent-px, 44px)), 0); display:flex; flex-direction:column; padding:96px 44px 72px; box-sizing:border-box; color:#fff; pointer-events:none; z-index:5;}
+.ymc-lyrics-panel{position:absolute; top:0; left:0; width:50%; height:100%; transform: translate(calc(50dvw - var(--fullscreen-player-additional-content-indent-px, 44px)), 0); display:flex; flex-direction:column; box-sizing:border-box; color:#e6e6e6; pointer-events:none; z-index:5; font-family:"YSMusic Headline", "YS Text", sans-serif;}
 .ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]{transition: transform .35s ease; transform: translate(calc(25dvw - var(--fullscreen-player-content-size-px, 482px) / 2), calc(50dvh - var(--fullscreen-player-height-px, 510px) / 2)) !important;}
-.ymc-lyrics-scroll{position:relative; flex:1; overflow:hidden}
-.ymc-lyrics-list{position:absolute; left:0; right:0; top:0; display:flex; flex-direction:column; align-items:center; gap:26px; text-align:center; transition:transform .5s cubic-bezier(.2,.7,.2,1)}
-.ymc-lyrics-line{font-size:24px; font-weight:700; line-height:1.2; color:rgba(255,255,255,.35); transition:color .25s, opacity .25s}
-.ymc-lyrics-line.is-active{color:#fff; font-size:36px}
-.ymc-lyrics-line.is-past{color:rgba(255,255,255,.22)}
-.ymc-lyrics-status{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center; font-size:20px; font-weight:600; color:rgba(255,255,255,.8);}
+.ymc-lyrics-scroll{position:relative; flex:1; overflow:hidden; -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 96px),transparent 100%); mask-image:linear-gradient(180deg,#000 calc(100% - 96px),transparent 100%);}
+.ymc-lyrics-list{position:absolute; left:0; right:0; top:0; display:flex; flex-direction:column; align-items:stretch; gap:32px; text-align:center; will-change:transform; transition:transform .3s ease;}
+.ymc-lyrics-line{display:flex; align-items:center; justify-content:center; flex:none; padding:0 64px; box-sizing:border-box; font-family:"YSMusic Headline", "YS Text", sans-serif; font-size:32px; font-weight:700; line-height:40px; letter-spacing:-0.08px; color:#e6e6e6; opacity:.1; transform:scale(1); transform-origin:center center; transition:transform .3s ease, opacity .3s ease; will-change:transform, opacity;}
+.ymc-lyrics-line.is-next{opacity:.3}
+.ymc-lyrics-line.is-active{opacity:1; transform:scale(1.2);}
+.ymc-lyrics-line.is-past{opacity:0}
+.ymc-lyrics-status{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center; font-family:"YS Text", sans-serif; font-size:20px; font-weight:600; color:rgba(255,255,255,.8);}
 .ymc-lyrics-status[hidden]{display:none;}
 .ymc-lyrics-retry{pointer-events:auto; padding:10px 22px; border:0; border-radius:999px; background:rgba(255,255,255,.16); color:#fff; font:inherit; font-size:14px; font-weight:700; cursor:pointer;}
 .ymc-lyrics-retry:hover{background:rgba(255,255,255,.26);}
 .ymc-lyrics-toggle{grid-area: 3 / 2; align-self: flex-end; justify-self: center; margin: 0 0 16px; display: flex; align-items: center; justify-content: center;}
 .ymc-lyrics-toggle[aria-pressed="true"]{color:#ffdb4d}
 .ymc-lyrics-toggle svg{display:block; width:24px; height:24px;}
-.ymc-lyrics-footer{display:flex; justify-content:center; gap:12px; font-size:12px; color:rgba(255,255,255,.45)}
+.ymc-lyrics-footer{position:absolute; left:0; right:0; bottom:22px; display:flex; justify-content:center; gap:12px; font-family:"YS Text", sans-serif; font-size:12px; color:rgba(255,255,255,.45); pointer-events:none;}
+.ymc-lyrics-note:empty{display:none;}
+.ymc-lyrics-source{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;}
 .ymc-lyrics-panel[hidden]{display:none}
 .ymc-lyrics-panel.is-hidden{display:none;}
-@media (prefers-reduced-motion: reduce){.ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]{transition:none}.ymc-lyrics-list{transition:none}}
 `;
 
 const PLAYER_ROOT_SELECTOR = '[class*="FullscreenPlayerDesktop_root"]';
@@ -472,6 +474,7 @@ export function createLyricsUi({
       activeApplied = idx;
       for (let i = 0; i < lineEls.length; i += 1) {
         lineEls[i].classList.toggle('is-active', i === idx);
+        lineEls[i].classList.toggle('is-next', i === idx + 1);
         lineEls[i].classList.toggle('is-past', idx >= 0 && i < idx);
       }
     }
@@ -483,7 +486,8 @@ export function createLyricsUi({
     }
     let offset = 0;
     if (scrollEl) {
-      offset = scrollEl.clientHeight / 2 - (targetEl.offsetTop + targetEl.offsetHeight / 2);
+      // Native SyncLyrics places the active line at 40vh (scroller inset-top).
+      offset = scrollEl.clientHeight * 0.4 - targetEl.offsetTop;
       if (!Number.isFinite(offset)) offset = 0;
     }
     listEl.style.transform = `translate3d(0, ${offset}px, 0)`;
