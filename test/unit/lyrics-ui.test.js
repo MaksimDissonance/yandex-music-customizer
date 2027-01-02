@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestEnv } from '../helpers/env.js';
-import { createLyricsUi, LYRICS_STYLE_ID } from '../../src/plugin/lyrics-ui.js';
+import { createLyricsUi, LYRICS_CSS, LYRICS_STYLE_ID } from '../../src/plugin/lyrics-ui.js';
 import { lyricsCacheKey } from '../../src/plugin/lyrics.js';
 
 const TRACK_A = { key: 'a', artist: 'SODA LUV', title: 'ЯЛРС' };
@@ -11,11 +11,17 @@ function playerHtml({ native = false, playing = false, queue = false, time = '10
   return `<div class="FullscreenPlayerDesktop_root___x">
     <div class="FullscreenPlayerDesktopContent_root__a">
       <div class="FullscreenPlayerDesktopControls_root__b">
-        <button aria-label="Очередь воспроизведения" class="_root_size_l_1"></button>
-        <button aria-label="${playing ? 'Пауза' : 'Воспроизведение'}"></button>
-        <button aria-label="Контекстное меню" class="_root_size_l_1"></button>
+        <button aria-label="Очередь воспроизведения" class="_root_size_l_1 _root_size_l_2mlxb_83"></button>
+        <div class="SonataFullscreenControlsDesktop_root__c">
+          <button aria-label="${playing ? 'Пауза' : 'Воспроизведение'}"></button>
+        </div>
+        <div class="FullscreenPlayerDesktopControls_menuWrapper__d">
+          <button aria-label="Контекстное меню" class="_root_size_l_1 _root_size_l_2mlxb_83"></button>
+        </div>
         ${native ? '<button aria-label="Включить текстомузыку" class="FullscreenPlayerDesktopControls_syncLyricsButton__x"></button>' : ''}
-        <button aria-label="Нравится" class="_root_size_l_1"></button>
+        <div class="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper__x">
+          <button aria-label="Нравится" class="_root_size_l_1 _root_secondary_default_2mlxb_330 _root_radius_xxxl_2mlxb_38 _root_size_l_2mlxb_83 likeButton_root__x"></button>
+        </div>
       </div>
     </div>
     ${queue ? '<div class="PlayQueue_root__x"></div>' : ''}
@@ -71,12 +77,21 @@ test('shows toggle only without native sync lyrics and toggles panel', async (t)
 
   const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
   const likes = controls.querySelector('button[aria-label="Нравится"]');
+  const likesWrapper = controls.querySelector('[class*="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper"]');
   const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
   assert.ok(button, 'toggle is mounted');
   assert.equal(button.parentElement, controls);
-  assert.equal(button.nextElementSibling, likes, 'placed right before «Нравится»');
+  assert.equal(button.nextElementSibling, likesWrapper, 'placed right before the like-button wrapper');
+  assert.equal(likes.parentElement, likesWrapper, 'real DOM nests «Нравится» inside the wrapper');
   assert.ok(button.classList.contains('ymc-lyrics-toggle'));
-  assert.ok(button.classList.contains('_root_size_l_1'), 'donor classes are copied');
+  assert.ok(button.classList.contains('_root_size_l_1'), 'like donor classes are copied');
+  assert.ok(button.classList.contains('_root_secondary_default_2mlxb_330'));
+  assert.ok(button.classList.contains('_root_radius_xxxl_2mlxb_38'));
+  assert.ok(button.classList.contains('_root_size_l_2mlxb_83'));
+  assert.ok(
+    ![...button.classList].some((name) => /likeButton/.test(name)),
+    'likeButton token is excluded from donor classes',
+  );
   assert.equal(button.tagName, 'BUTTON');
   assert.equal(button.type, 'button');
   assert.equal(button.getAttribute('aria-label'), 'Текст песни');
@@ -108,6 +123,61 @@ test('shows toggle only without native sync lyrics and toggles panel', async (t)
   assert.equal(nativeEnv.doc.querySelector('[data-ymc-lyrics-toggle]'), null, 'no toggle with native sync lyrics');
   assert.equal(nativeEnv.doc.querySelector('[data-ymc-lyrics-panel]'), null);
   assert.equal(nativeUi.getState().button, false);
+});
+
+test('mounts toggle in the native grid cell when like button is nested in its wrapper', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  assert.doesNotThrow(() => ui.onTrackChange(TRACK_A), 'nested like button must not break insertion');
+  await flush();
+
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const wrapper = controls.querySelector('[class*="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper"]');
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  assert.ok(button, 'toggle is mounted as a direct grid child of controls');
+  assert.equal(button.parentElement, controls);
+  assert.equal(button.nextElementSibling, wrapper);
+
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-toggle\{[^}]*grid-area: 3 \/ 2/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-toggle\{[^}]*align-self: flex-end/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-toggle\{[^}]*justify-self: center/);
+  assert.match(LYRICS_CSS, /\.ymc-lyrics-toggle\{[^}]*margin: 0 0 16px/);
+});
+
+test('survives insertion failures and appends when like button is missing', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const wrapper = controls.querySelector('[class*="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper"]');
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  button.remove();
+
+  const origInsert = controls.insertBefore.bind(controls);
+  controls.insertBefore = () => {
+    throw new Error('Failed to execute insertBefore: target detached by re-render');
+  };
+  assert.doesNotThrow(() => ui.refresh(), 'refresh must not throw on a failed insertion');
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+
+  controls.insertBefore = origInsert;
+  ui.refresh();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button);
+  assert.equal(button.nextElementSibling, wrapper);
+
+  button.remove();
+  wrapper.remove();
+  ui.refresh();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button);
+  assert.equal(button.parentElement, controls);
+  assert.equal(controls.lastElementChild, button, 'without like button the toggle is appended');
 });
 
 test('renders loading, approximate note and source', async (t) => {
@@ -302,7 +372,7 @@ test('restores toggle and panel after re-render without insertion loop', async (
   env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
   const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
   const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
-  const likes = controls.querySelector('button[aria-label="Нравится"]');
+  const likesWrapper = controls.querySelector('[class*="FullscreenPlayerDesktopControls_bottomRightButtonsWrapper"]');
   const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
   const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
 
@@ -314,7 +384,7 @@ test('restores toggle and panel after re-render without insertion loop', async (
   ui.refresh();
   assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button);
   assert.equal(button.parentElement, controls);
-  assert.equal(button.nextElementSibling, likes);
+  assert.equal(button.nextElementSibling, likesWrapper);
   assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), panel);
   assert.equal(panel.parentElement, root);
 

@@ -13,6 +13,7 @@ export const LYRICS_CSS = `
 .ymc-lyrics-status[hidden]{display:none;}
 .ymc-lyrics-retry{pointer-events:auto; padding:10px 22px; border:0; border-radius:999px; background:rgba(255,255,255,.16); color:#fff; font:inherit; font-size:14px; font-weight:700; cursor:pointer;}
 .ymc-lyrics-retry:hover{background:rgba(255,255,255,.26);}
+.ymc-lyrics-toggle{grid-area: 3 / 2; align-self: flex-end; justify-self: center; margin: 0 0 16px; display: flex; align-items: center; justify-content: center;}
 .ymc-lyrics-toggle[aria-pressed="true"]{color:#ffdb4d}
 .ymc-lyrics-toggle svg{display:block; width:24px; height:24px;}
 .ymc-lyrics-footer{display:flex; justify-content:center; gap:12px; font-size:12px; color:rgba(255,255,255,.45)}
@@ -143,12 +144,13 @@ export function createLyricsUi({
   }
 
   function applyDonorClasses(el, controls) {
-    const donor = controls?.querySelector?.(MENU_SELECTOR) ?? controls?.querySelector?.(LIKES_SELECTOR) ?? null;
+    const donor = controls?.querySelector?.(LIKES_SELECTOR) ?? controls?.querySelector?.(MENU_SELECTOR) ?? null;
     if (!donor) return;
     const donorClasses = String(donor.className ?? '')
       .split(/\s+/)
       .filter(Boolean)
-      .filter((name) => name !== 'ymc-lyrics-toggle' && !name.startsWith('ymc-lyrics'));
+      .filter((name) => name !== 'ymc-lyrics-toggle' && !name.startsWith('ymc-lyrics'))
+      .filter((name) => !/likeButton/.test(name));
     const next = [...new Set([...donorClasses, 'ymc-lyrics-toggle'])].join(' ');
     if (el.className !== next) el.className = next;
   }
@@ -316,17 +318,36 @@ export function createLyricsUi({
     if (!button) button = buildButton();
     applyDonorClasses(button, controls);
     button.setAttribute('aria-pressed', open ? 'true' : 'false');
-    const before = controls.querySelector(LIKES_SELECTOR);
+    const likeButton = controls.querySelector(LIKES_SELECTOR);
+    let anchor = null;
+    if (likeButton) {
+      let cursor = likeButton;
+      while (cursor?.parentElement && cursor.parentElement !== controls) {
+        cursor = cursor.parentElement;
+      }
+      if (cursor?.parentElement === controls) anchor = cursor;
+    }
     const inPlace = button.parentElement === controls
-      && (before ? button.nextElementSibling === before : controls.lastElementChild === button);
-    if (!inPlace) controls.insertBefore(button, before ?? null);
+      && (anchor ? button.nextElementSibling === anchor : controls.lastElementChild === button);
+    if (inPlace) return;
+    try {
+      if (anchor && anchor.parentElement !== controls) return;
+      if (anchor) controls.insertBefore(button, anchor);
+      else controls.appendChild(button);
+    } catch {
+      // React can detach/replace controls mid-update; a later observer refresh retries.
+    }
   }
 
   function ensurePanel(root) {
     if (!panel) buildPanel();
     if (panel.parentElement !== root) {
-      root.appendChild(panel);
-      activeApplied = null;
+      try {
+        root.appendChild(panel);
+        activeApplied = null;
+      } catch {
+        // Retry on the next refresh if the player node was replaced mid-update.
+      }
     }
     const hide = Boolean(root.querySelector(QUEUE_SELECTOR));
     if (panel.hidden !== hide) panel.hidden = hide;
