@@ -18,7 +18,10 @@ import {
   saveAssetBlob,
   saveBackgroundBlob,
   trackAssetKey,
+  trackVideoAssetKey,
   validateBackgroundFile,
+  validateTrackVideoFile,
+  videoBackgroundCss,
 } from './background.js';
 import { readCurrentTrack } from './track.js';
 import { generateSelector, hiddenCss, inferLabel, isValidSelector, startPicker } from './hide.js';
@@ -119,6 +122,10 @@ export class Customizer {
     this.trackImageBlob = null;
     this.trackImageUrl = null;
     this.trackImageMeta = null;
+    this.trackVideoBlob = null;
+    this.trackVideoUrl = null;
+    this.trackVideoMeta = null;
+    this._videoState = null;
     // Current track cover (remote URL shown immediately, upgraded to a fetched object URL)
     this.coverBlob = null;
     this.coverObjectUrl = null;
@@ -195,6 +202,8 @@ export class Customizer {
     this.doc.removeEventListener('drop', this._onDrop);
     this.win?.removeEventListener?.('resize', this._onResize);
     this.doc.documentElement.style.removeProperty('--ymc-vibe-top');
+    this._syncBackgroundVideo(null, null, false);
+    this._videoState = null;
     this._revokeAllUrls();
     this._clearAllSurfaceRuntime();
     this._destroyLyrics();
@@ -233,10 +242,13 @@ export class Customizer {
       background: bg,
       hasImage: Boolean(effective?.url),
       hasGlobalImage: Boolean(bg.meta && this.imageUrl),
-      hasTrackImage: Boolean(this.track && this.trackImageUrl),
+      hasTrackImage: Boolean(this.track && (this.trackImageUrl || this.trackVideoUrl)),
       effectiveKind: effective?.kind ?? null,
       track: this.track,
       trackImageUrl: this.trackImageUrl,
+      trackVideoUrl: this.trackVideoUrl,
+      trackIsVideo: Boolean(this.track && this.trackVideoUrl),
+      trackVideoMeta: this.trackVideoMeta,
       backgroundTracks: bg.tracks,
       gradientPresets: GRADIENT_PRESETS,
       patternPresets: PATTERN_PRESETS,
@@ -440,7 +452,10 @@ export class Customizer {
     try {
       await deleteBackgroundBlob(this.idb);
       await Promise.all([
-        ...oldTrackKeys.map((key) => deleteAssetBlob(trackAssetKey(key), this.idb)),
+        ...oldTrackKeys.flatMap((key) => [
+          deleteAssetBlob(trackAssetKey(key), this.idb),
+          deleteAssetBlob(trackVideoAssetKey(key), this.idb),
+        ]),
         ...oldSurfaceIds.flatMap((id) => [
           deleteAssetBlob(surfaceAssetKey(id), this.idb),
           deleteAssetBlob(surfaceBlurAssetKey(id), this.idb),
@@ -586,6 +601,9 @@ export class Customizer {
       this._setError(text);
       return { ok: false, error: text };
     }
+    if (/^video\//i.test(String(file?.type || ''))) {
+      return this._assignTrackVideo(file, track);
+    }
     const prepared = await this._prepareImageFile(file);
     if (!prepared.ok) return prepared;
     const { info, storedBlob, file: sourceFile } = prepared;
@@ -596,6 +614,8 @@ export class Customizer {
       this._setError(text);
       return { ok: false, error: text };
     }
+    // A track has either a picture or a video: drop the previous video asset.
+    deleteAssetBlob(trackVideoAssetKey(track.key), this.idb).catch(() => {});
 
     const tracks = this.settings.background.tracks;
     const meta = {
@@ -605,13 +625,20 @@ export class Customizer {
       album: track.album || '',
       cover: track.coverFallbackUrl || '',
       updatedAt: Date.now(),
+      kind: 'image',
+      mediaType: sourceFile.type || '',
+      mediaName: sourceFile.name || 'image',
+      mediaSize: sourceFile.size || 0,
     };
     const index = tracks.findIndex((item) => item.key === track.key);
     if (index >= 0) tracks[index] = meta;
     else tracks.unshift(meta);
     while (tracks.length > MAX_TRACK_BACKGROUNDS) {
       const evicted = tracks.pop();
-      if (evicted) deleteAssetBlob(trackAssetKey(evicted.key), this.idb).catch(() => {});
+      if (evicted) {
+        deleteAssetBlob(trackAssetKey(evicted.key), this.idb).catch(() => {});
+        deleteAssetBlob(trackVideoAssetKey(evicted.key), this.idb).catch(() => {});
+      }
     }
 
     this.settings.background.source = 'custom';
@@ -619,6 +646,10 @@ export class Customizer {
       this.blurToken += 1;
       this._clearEffectiveBlur();
       const oldUrl = this.trackImageUrl;
+      if (this.trackVideoUrl) this._safeRevoke(this.trackVideoUrl);
+      this.trackVideoBlob = null;
+      this.trackVideoUrl = null;
+      this.trackVideoMeta = null;
       this.trackImageBlob = storedBlob;
       this.trackImageUrl = this.createObjectURL(storedBlob);
       this.trackImageMeta = {
@@ -640,6 +671,79 @@ export class Customizer {
     return { ok: true };
   }
 
+  async _assignTrackVideo(file, track) {
+    this.message = null;
+    const check = validateTrackVideoFile(file);
+    if (!check.ok) {
+      this._setError(check.error);
+      return { ok: false, error: check.error };
+    }
+    let storedBlob = file;
+    try {
+      const buffer = await file.arrayBuffer();
+      storedBlob = new Blob([buffer], { type: file.type });
+    } catch {
+      storedBlob = file;
+    }
+    try {
+      await saveAssetBlob(trackVideoAssetKey(track.key), storedBlob, this.idb);
+    } catch {
+      const text = 'Не удалось сохранить видео трека в профиле приложения.';
+      this._setError(text);
+      return { ok: false, error: text };
+    }
+    deleteAssetBlob(trackAssetKey(track.key), this.idb).catch(() => {});
+
+    const tracks = this.settings.background.tracks;
+    const meta = {
+      key: track.key,
+      title: track.title || 'Трек',
+      artist: track.artist || '',
+      album: track.album || '',
+      cover: track.coverFallbackUrl || '',
+      updatedAt: Date.now(),
+      kind: 'video',
+      mediaType: file.type,
+      mediaName: file.name || 'video.mp4',
+      mediaSize: Number.isFinite(file.size) ? file.size : 0,
+    };
+    const index = tracks.findIndex((item) => item.key === track.key);
+    if (index >= 0) tracks[index] = meta;
+    else tracks.unshift(meta);
+    while (tracks.length > MAX_TRACK_BACKGROUNDS) {
+      const evicted = tracks.pop();
+      if (evicted) {
+        deleteAssetBlob(trackAssetKey(evicted.key), this.idb).catch(() => {});
+        deleteAssetBlob(trackVideoAssetKey(evicted.key), this.idb).catch(() => {});
+      }
+    }
+
+    this.settings.background.source = 'custom';
+    if (this.track && this.track.key === track.key) {
+      this.blurToken += 1;
+      this._clearEffectiveBlur();
+      if (this.trackImageUrl) this._safeRevoke(this.trackImageUrl);
+      this.trackImageBlob = null;
+      this.trackImageUrl = null;
+      this.trackImageMeta = null;
+      if (this.trackVideoUrl) this._safeRevoke(this.trackVideoUrl);
+      this.trackVideoBlob = storedBlob;
+      this.trackVideoUrl = this.createObjectURL(storedBlob);
+      this.trackVideoMeta = {
+        name: file.name || 'Видео',
+        type: file.type,
+        size: Number.isFinite(file.size) ? file.size : 0,
+      };
+      this.message = { type: 'success', text: `Видео для трека «${track.title}» установлено.` };
+      this._applyBackground();
+    } else {
+      this.message = { type: 'success', text: `Видео для трека «${track.title}» сохранено.` };
+    }
+    this._save();
+    this.ui?.render();
+    return { ok: true };
+  }
+
   async removeTrackBackground(key) {
     const tracks = this.settings.background.tracks;
     const existing = tracks.find((item) => item.key === key);
@@ -647,7 +751,10 @@ export class Customizer {
     this.settings.background.tracks = tracks.filter((item) => item.key !== key);
     let deleteFailed = false;
     try {
-      await deleteAssetBlob(trackAssetKey(key), this.idb);
+      await Promise.all([
+        deleteAssetBlob(trackAssetKey(key), this.idb),
+        deleteAssetBlob(trackVideoAssetKey(key), this.idb),
+      ]);
     } catch {
       deleteFailed = true;
     }
@@ -656,12 +763,12 @@ export class Customizer {
       this._clearEffectiveBlur();
       this._clearTrackCustomImage();
       this.message = deleteFailed
-        ? { type: 'error', text: 'Картинка убрана из списка, но файл не удалось стереть из хранилища.' }
-        : { type: 'success', text: 'Картинка трека удалена.' };
+        ? { type: 'error', text: 'Фон убран из списка, но файл не удалось стереть из хранилища.' }
+        : { type: 'success', text: 'Фон трека удалён.' };
       this._applyBackground();
       if (this.settings.background.blur > 0) this._updateBlurForEffective();
     } else {
-      this.message = deleteFailed ? { type: 'error', text: 'Не удалось удалить картинку трека из хранилища.' } : null;
+      this.message = deleteFailed ? { type: 'error', text: 'Не удалось удалить фон трека из хранилища.' } : null;
     }
     this._save();
     this.ui?.render();
@@ -1246,6 +1353,7 @@ export class Customizer {
   _pollTrack() {
     if (this._destroyed) return;
     this._updateVibeTop();
+    this._syncVideoFromState();
     const track = this._readTrackSafe();
     if ((track?.key ?? null) === (this.track?.key ?? null)) return;
     this.syncTrack().catch((error) => console.error('[YMC] track sync failed', error));
@@ -1291,18 +1399,31 @@ export class Customizer {
       this.trackAssetsLoaded = true;
       return;
     }
-    // 1. Per-track custom picture from IndexedDB.
+    // 1. Per-track custom background (video or picture) from IndexedDB.
+    let storedVideo = null;
     let stored = null;
     try {
-      stored = await loadAssetBlob(trackAssetKey(track.key), this.idb);
+      storedVideo = await loadAssetBlob(trackVideoAssetKey(track.key), this.idb);
     } catch {
-      stored = null;
+      storedVideo = null;
     }
     if (token !== this.trackAssetToken) return;
-    if (stored) {
-      this.trackImageBlob = stored;
-      this.trackImageUrl = this.createObjectURL(stored);
-      this.trackImageMeta = { name: track.title || 'Трек' };
+    if (storedVideo) {
+      this.trackVideoBlob = storedVideo;
+      this.trackVideoUrl = this.createObjectURL(storedVideo);
+      this.trackVideoMeta = { name: track.title || 'Видео' };
+    } else {
+      try {
+        stored = await loadAssetBlob(trackAssetKey(track.key), this.idb);
+      } catch {
+        stored = null;
+      }
+      if (token !== this.trackAssetToken) return;
+      if (stored) {
+        this.trackImageBlob = stored;
+        this.trackImageUrl = this.createObjectURL(stored);
+        this.trackImageMeta = { name: track.title || 'Трек' };
+      }
     }
 
     // 2. High-resolution cover blob (the remote cover URL is already shown as an instant fallback).
@@ -1339,13 +1460,15 @@ export class Customizer {
     const globalEff = this.imageUrl
       ? { key: 'global', kind: 'global', url: this.imageUrl, blob: this.imageBlob, meta: bg.meta ?? { name: 'image' } }
       : null;
-    const trackEff = (this.track && this.trackImageUrl)
+    const trackIsVideo = Boolean(this.track && this.trackVideoUrl);
+    const trackEff = (this.track && (this.trackImageUrl || this.trackVideoUrl))
       ? {
         key: `track:${this.track.key}`,
         kind: 'track',
-        url: this.trackImageUrl,
-        blob: this.trackImageBlob,
-        meta: this.trackImageMeta ?? { name: this.track.title || 'Трек' },
+        url: trackIsVideo ? this.trackVideoUrl : this.trackImageUrl,
+        blob: trackIsVideo ? this.trackVideoBlob : this.trackImageBlob,
+        meta: (trackIsVideo ? this.trackVideoMeta : this.trackImageMeta) ?? { name: this.track.title || 'Трек' },
+        isVideo: trackIsVideo,
       }
       : null;
     const coverEff = (this.track && this.coverBaseUrl)
@@ -1366,7 +1489,8 @@ export class Customizer {
     const token = ++this.blurToken;
     const blur = this.settings.background.blur;
     const eff = this._getEffectiveBackground();
-    if (!eff || blur <= 0 || !eff.blob) {
+    // Blur is an image-only effect; a video background is shown as is.
+    if (!eff || eff.isVideo || blur <= 0 || !eff.blob) {
       if (token === this.blurToken) {
         this._clearEffectiveBlur();
         this._applyBackground();
@@ -1408,6 +1532,10 @@ export class Customizer {
     this.trackImageUrl = null;
     this.trackImageBlob = null;
     this.trackImageMeta = null;
+    if (this.trackVideoUrl) this._safeRevoke(this.trackVideoUrl);
+    this.trackVideoUrl = null;
+    this.trackVideoBlob = null;
+    this.trackVideoMeta = null;
   }
 
   _clearCurrentCover() {
@@ -2039,17 +2167,23 @@ export class Customizer {
   _applyBackground() {
     const bg = this.settings.background;
     const eff = this._getEffectiveBackground();
-    const blurredUrl = (eff && this.effectiveBlurKey === eff.key && bg.blur > 0) ? this.effectiveBlurUrl : null;
+    const blurredUrl = (eff && !eff.isVideo && this.effectiveBlurKey === eff.key && bg.blur > 0) ? this.effectiveBlurUrl : null;
     const prefersLight = Boolean(this.win?.matchMedia?.('(prefers-color-scheme: light)')?.matches);
-    const css = backgroundCss({
-      background: eff ? { ...bg, meta: eff.meta } : { ...bg, meta: null },
-      imageUrl: eff?.url ?? null,
-      blurredUrl,
-      themeColors: resolveThemeColors(this.settings.theme),
-      prefersLight,
-    });
+    const gradientActive = typeof bg.gradient === 'string' && Boolean(findGradient(bg.gradient));
+    const effectiveVideo = Boolean(eff?.isVideo && !gradientActive);
+    const css = effectiveVideo
+      ? videoBackgroundCss({ background: bg, themeColors: resolveThemeColors(this.settings.theme), prefersLight })
+      : backgroundCss({
+        background: eff ? { ...bg, meta: eff.meta } : { ...bg, meta: null },
+        imageUrl: eff?.url ?? null,
+        blurredUrl,
+        themeColors: resolveThemeColors(this.settings.theme),
+        prefersLight,
+      });
     const appBg = Boolean(css && bg.showInApp);
     this.doc.documentElement.classList.toggle('ymc-app-bg', appBg);
+    this._videoState = { eff: effectiveVideo ? eff : null, bg, cssActive: Boolean(css) };
+    this._syncBackgroundVideo(this._videoState.eff, bg, Boolean(css));
     let style = this.doc.getElementById('ymc-bg');
     if (!css) {
       style?.remove();
@@ -2063,6 +2197,111 @@ export class Customizer {
     }
     style.textContent = css;
     if (this.backdrop && !this.backdrop.isConnected) this.doc.body.appendChild(this.backdrop);
+  }
+
+  _syncVideoFromState() {
+    const state = this._videoState;
+    if (!state) return;
+    this._syncBackgroundVideo(state.eff, state.bg, state.cssActive);
+  }
+
+  _makeBackgroundVideo() {
+    const video = this.doc.createElement('video');
+    video.setAttribute('data-ymc-bg-video', '');
+    video.setAttribute('muted', '');
+    video.setAttribute('loop', '');
+    video.setAttribute('autoplay', '');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('disablepictureinpicture', '');
+    video.setAttribute('aria-hidden', 'true');
+    video.tabIndex = -1;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.loop = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    return video;
+  }
+
+  _playBackgroundVideo(video) {
+    try {
+      const played = video?.play?.();
+      if (played && typeof played.catch === 'function') played.catch(() => {});
+    } catch {
+      // Autoplay can be rejected in restricted environments; the video simply stays paused.
+    }
+  }
+
+  _stopBackgroundVideo(video) {
+    if (!video) return;
+    try { video.pause?.(); } catch { /* ignore */ }
+  }
+
+  /**
+   * Keeps background <video> elements in sync with the effective background:
+   * app-wide mode renders the video inside <ymc-backdrop>, player-only mode inside a
+   * <ymc-video-backdrop> wrapper that is the first child of the fullscreen player root.
+   */
+  _syncBackgroundVideo(eff, bg, cssActive) {
+    const active = Boolean(cssActive && eff?.isVideo && eff.url);
+    const isApp = Boolean(active && bg?.showInApp);
+    const isPlayer = Boolean(active && !isApp && (bg?.showInPlayer || bg?.showInApp));
+    const url = active ? eff.url : null;
+    const fit = ({ cover: 'cover', contain: 'contain', stretch: 'fill' })[bg?.fit] ?? 'cover';
+
+    const backdrop = this.backdrop;
+    if (backdrop) {
+      let video = backdrop.querySelector('video[data-ymc-bg-video]');
+      if (isApp) {
+        if (!video) {
+          video = this._makeBackgroundVideo();
+          backdrop.appendChild(video);
+        }
+        if (video.getAttribute('src') !== url) {
+          video.setAttribute('src', url);
+          try { video.load?.(); } catch { /* ignore */ }
+        }
+        video.style.objectFit = fit;
+        this._playBackgroundVideo(video);
+      } else if (video) {
+        this._stopBackgroundVideo(video);
+        video.remove();
+      }
+    }
+
+    const wrappers = [...this.doc.querySelectorAll('ymc-video-backdrop[data-ymc-video-backdrop]')];
+    if (isPlayer) {
+      const root = this.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+      if (root) {
+        let wrap = [...root.children].find((child) => child.matches?.('ymc-video-backdrop[data-ymc-video-backdrop]')) ?? null;
+        if (!wrap) {
+          wrap = this.doc.createElement('ymc-video-backdrop');
+          wrap.setAttribute('data-ymc-video-backdrop', '');
+          wrap.appendChild(this._makeBackgroundVideo());
+          root.insertBefore(wrap, root.firstChild);
+        }
+        const video = wrap.querySelector('video');
+        if (video) {
+          if (video.getAttribute('src') !== url) {
+            video.setAttribute('src', url);
+            try { video.load?.(); } catch { /* ignore */ }
+          }
+          video.style.objectFit = fit;
+          this._playBackgroundVideo(video);
+        }
+        for (const other of wrappers) {
+          if (other !== wrap) {
+            this._stopBackgroundVideo(other.querySelector('video'));
+            other.remove();
+          }
+        }
+        return;
+      }
+    }
+    for (const wrap of wrappers) {
+      this._stopBackgroundVideo(wrap.querySelector('video'));
+      wrap.remove();
+    }
   }
 
   _applyHidden() {

@@ -353,15 +353,16 @@ function backgroundTab(s) {
   const meta = bg.meta;
   const track = s.track ?? null;
   const tracks = s.backgroundTracks ?? [];
-  const hasTrackImage = Boolean(track && s.trackImageUrl);
+  const trackIsVideo = Boolean(track && s.trackIsVideo);
+  const hasTrackImage = Boolean(track && (s.trackImageUrl || s.trackVideoUrl));
   const hasGlobalImage = Boolean(s.hasGlobalImage);
   const gradientPreset = bg.gradient ? GRADIENT_PRESETS.find((item) => item.id === bg.gradient) : null;
   const effectiveLabel = gradientPreset
     ? `градиент «${gradientPreset.name}»`
-    : ({ cover: 'обложка трека', track: 'своя картинка трека', global: 'общая картинка' }[s.effectiveKind] ?? 'фон не задан');
+    : ({ cover: 'обложка трека', track: s.trackIsVideo ? 'видео трека' : 'своя картинка трека', global: 'общая картинка' }[s.effectiveKind] ?? 'фон не задан');
   const sourceHint = source === 'cover'
     ? 'Фон автоматически меняется под каждую песню: используется обложка текущего трека.'
-    : 'У каждой песни может быть своя картинка. Если для трека своей нет — показывается общая, а без неё — обложка.';
+    : 'У каждой песни может быть свой фон: картинка или видео (MP4/WebM). Если для трека своего фона нет — показывается общая картинка, а без неё — обложка.';
 
   const sourceButtons = [
     ['cover', 'Обложка трека'],
@@ -389,18 +390,21 @@ function backgroundTab(s) {
       </div>`;
 
   const trackDropzone = !track ? '' : hasTrackImage
-    ? `<img class="bg-preview" data-track-bg-preview src="${esc(s.trackImageUrl)}" alt="Картинка трека">
-       <span class="dropzone-badge">${esc(track.title)} · нажми, чтобы заменить</span>`
+    ? (trackIsVideo
+      ? `<video class="bg-preview" data-track-bg-preview src="${esc(s.trackVideoUrl)}" muted loop autoplay playsinline aria-label="Видео трека"></video>
+       <span class="dropzone-badge">${esc(track.title)} · видео · нажми, чтобы заменить</span>`
+      : `<img class="bg-preview" data-track-bg-preview src="${esc(s.trackImageUrl)}" alt="Картинка трека">
+       <span class="dropzone-badge">${esc(track.title)} · нажми, чтобы заменить</span>`)
     : `<span class="dropzone-icon">${icon('upload', 20)}</span>
        <span class="dropzone-title">Загрузить для этого трека</span>
-       <span class="dropzone-sub">Картинка будет показываться, когда играет «${esc(track.title)}»</span>`;
+       <span class="dropzone-sub">Картинка или видео (MP4, WebM до 200 МБ) — покажется, когда играет «${esc(track.title)}»</span>`;
 
   const globalDropzone = hasGlobalImage
     ? `<img class="bg-preview" data-bg-preview src="${esc(s.imageUrl)}" alt="Общая картинка">
        <span class="dropzone-badge">${esc(meta?.name ?? 'Фон')} · нажми, чтобы заменить</span>`
     : `<span class="dropzone-icon">${icon('upload', 20)}</span>
        <span class="dropzone-title">Загрузить общую картинку</span>
-       <span class="dropzone-sub">Для треков без своей картинки<br>PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
+       <span class="dropzone-sub">Для треков без своего фона<br>PNG, JPG, WebP, GIF, AVIF, BMP · до 30 МБ</span>`;
 
   const trackList = tracks.length
     ? `<div class="entries track-list">${tracks.map((item) => `
@@ -410,11 +414,11 @@ function backgroundTab(s) {
     : `<span class="track-thumb track-thumb-empty">${icon('image', 14)}</span>`}
           <div class="entry-info">
             <div class="entry-label">${esc(item.title)}</div>
-            <div class="entry-selector">${esc([item.artist, item.album].filter(Boolean).join(' · ') || 'Трек')}</div>
+            <div class="entry-selector">${esc([item.artist, item.album].filter(Boolean).join(' · ') || 'Трек')}${item.kind === 'video' ? ' · видео' : ''}</div>
           </div>
-          <button type="button" class="entry-btn danger" data-action="track-bg-delete" data-track-key="${esc(item.key)}" aria-label="Удалить картинку трека" title="Удалить картинку трека">${icon('trash', 15)}</button>
+          <button type="button" class="entry-btn danger" data-action="track-bg-delete" data-track-key="${esc(item.key)}" aria-label="Удалить фон трека" title="Удалить фон трека">${icon('trash', 15)}</button>
         </div>`).join('')}</div>`
-    : '<div class="empty">Пока ни одной. Загрузи картинку для текущего трека — она появится здесь.</div>';
+    : '<div class="empty">Пока пусто. Загрузи картинку или видео для текущего трека — фон появится здесь.</div>';
 
   const fits = [
     ['cover', 'Заполнить'],
@@ -424,23 +428,24 @@ function backgroundTab(s) {
 
   const customSections = source === 'custom' ? `
     <div class="section">
-      <h3 class="section-title">Картинка этого трека</h3>
+      <h3 class="section-title">Фон этого трека</h3>
       ${track
-    ? `<div class="dropzone track-dropzone${hasTrackImage ? ' has-image' : ''}" data-track-dropzone data-action="track-bg-pick" role="button" tabindex="0" aria-label="Выбрать картинку для текущего трека">${trackDropzone}</div>
+    ? `<div class="dropzone track-dropzone${hasTrackImage ? ' has-image' : ''}" data-track-dropzone data-action="track-bg-pick" role="button" tabindex="0" aria-label="Выбрать картинку или видео для текущего трека">${trackDropzone}</div>
          ${hasTrackImage ? `<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="track-bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="track-bg-remove">Убрать у трека</button></div>` : ''}
-         <input class="file-input" data-track-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">`
-    : '<div class="empty">Включи трек — и здесь появится загрузка картинки для него.</div>'}
+         <input class="file-input" data-track-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,video/mp4,video/webm">
+         <p class="hint" style="margin-top:7px">Видео (MP4 или WebM, до 200 МБ) проигрывается в фоне без звука по кругу; для картинки — до 30 МБ.</p>`
+    : '<div class="empty">Включи трек — и здесь появится загрузка картинки или видео для него.</div>'}
     </div>
     <div class="section">
       <h3 class="section-title">Общая картинка</h3>
       <div class="dropzone${hasGlobalImage ? ' has-image' : ''}" data-dropzone data-action="bg-pick" role="button" tabindex="0" aria-label="Выбрать общую картинку фона">${globalDropzone}</div>
       ${hasGlobalImage ? '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-action="bg-replace">Заменить</button><button type="button" class="btn btn-danger btn-sm" data-action="bg-remove">Убрать общую</button></div>' : ''}
       <input class="file-input" data-file-input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
-      <p class="hint" style="margin-top:9px">Используется для песен без своей картинки. Если общей нет — показывается обложка трека.</p>
+      <p class="hint" style="margin-top:9px">Используется для песен без своего фона. Если общей нет — показывается обложка трека.</p>
     </div>
     <div class="section">
       <div class="section-head">
-        <h3 class="section-title">Свои картинки треков</h3>
+        <h3 class="section-title">Свои фоны треков</h3>
         ${tracks.length ? `<span class="count-chip">${tracks.length}</span>` : ''}
       </div>
       ${trackList}
@@ -465,7 +470,7 @@ function backgroundTab(s) {
       <h3 class="section-title">Где и как показывать</h3>
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInPlayer', label: 'Полноэкранный плеер', sub: 'Экран «Плеер на весь экран»', checked: bg.showInPlayer })}
       ${toggleRow({ dataAttr: 'data-bg', key: 'showInApp', label: 'Всё приложение', sub: 'Фон везде: все экраны, панели и плеер', checked: bg.showInApp })}
-      <p class="hint" style="margin:8px 2px 12px">«Всё приложение» включает и полноэкранный плеер. Картинки и настройки хранятся локально и никуда не отправляются.</p>
+      <p class="hint" style="margin:8px 2px 12px">«Всё приложение» включает и полноэкранный плеер. Файлы фонов и настройки хранятся локально и никуда не отправляются.</p>
       ${bg.gradient ? `<p class="hint">Для градиента работают затемнение, узор и зерно; вписывание и размытие относятся к картинке.</p>` : `<div class="segmented" role="group" aria-label="Заполнение фона">${fits}</div>`}
       <div class="range-row" style="margin-top:12px">
         <div class="range-head"><label class="range-label" for="ymc-dim">Затемнение</label><span class="range-value" data-range-value="dim">${Math.round(bg.dim * 100)}%</span></div>

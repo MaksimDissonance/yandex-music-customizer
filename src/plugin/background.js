@@ -10,6 +10,11 @@ export const ALLOWED_BACKGROUND_TYPES = new Set([
   'image/bmp',
 ]);
 export const MAX_BACKGROUND_BYTES = 30 * 1024 * 1024;
+export const ALLOWED_TRACK_VIDEO_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+]);
+export const MAX_TRACK_VIDEO_BYTES = 200 * 1024 * 1024;
 export const ASSETS_DB_NAME = 'ymc-assets';
 export const ASSETS_STORE_NAME = 'assets';
 export const BACKGROUND_KEY = 'background';
@@ -24,6 +29,20 @@ export function validateBackgroundFile(file) {
   }
   if (file.size > MAX_BACKGROUND_BYTES) {
     return { ok: false, error: 'Файл больше 30 МБ. Выбери картинку поменьше.' };
+  }
+  return { ok: true };
+}
+
+export function validateTrackVideoFile(file) {
+  if (!file) return { ok: false, error: 'Файл не выбран' };
+  if (!ALLOWED_TRACK_VIDEO_TYPES.has(file.type)) {
+    return { ok: false, error: 'Неподдерживаемый формат видео. Подойдут MP4 или WebM.' };
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, error: 'Файл пустой или повреждён.' };
+  }
+  if (file.size > MAX_TRACK_VIDEO_BYTES) {
+    return { ok: false, error: 'Видео больше 200 МБ. Выбери файл поменьше.' };
   }
   return { ok: true };
 }
@@ -195,6 +214,10 @@ export function trackAssetKey(trackKey) {
   return `track:${trackKey}`;
 }
 
+export function trackVideoAssetKey(trackKey) {
+  return `track-video:${trackKey}`;
+}
+
 export function saveBackgroundBlob(blob, idb = globalThis.indexedDB) {
   return saveAssetBlob(BACKGROUND_KEY, blob, idb);
 }
@@ -260,6 +283,17 @@ function appWideLayersCss(backdropRule, themeColors, prefersLight) {
     + `*{--player-average-color-background:${playerAverage}!important;}`;
 }
 
+const fullscreenSelector = '[class*="FullscreenPlayerDesktop_root"]';
+
+// The fullscreen player's side panels (lyrics mode "Текстомузыка" and the play queue) paint
+// bottom/top fade bands in a fixed theme color on top of the fullscreen player. Over a custom
+// background they read as mismatched grey rectangles, so the bands are switched off and the
+// panel content itself fades out at those edges via a mask instead.
+const fullscreenFadeReset = `${fullscreenSelector} [class*="SyncLyrics_content"]::after{display:none!important;}`
+  + `${fullscreenSelector} [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}`
+  + `${fullscreenSelector} [class*="PlayQueue_root"]::before,${fullscreenSelector} [class*="PlayQueue_root"]::after{display:none!important;}`
+  + `${fullscreenSelector} [class*="PlayQueue_root"]{-webkit-mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;}`;
+
 /**
  * Builds the CSS for the chosen app background: either a photo/cover (fullscreen player root
  * and/or the app-wide backdrop layer) or a mesh gradient with pattern and grain. App-wide
@@ -276,15 +310,6 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
   const fit = fitMap[background.fit] ?? 'cover';
   const dim = Number((Number.isFinite(background.dim) ? Math.min(0.8, Math.max(0, background.dim)) : 0.35).toFixed(2));
   const dimColor = `rgba(0,0,0,${dim})`;
-  const fullscreenSelector = '[class*="FullscreenPlayerDesktop_root"]';
-  // The fullscreen player's side panels (lyrics mode "Текстомузыка" and the play queue) paint
-  // bottom/top fade bands in a fixed theme color on top of the fullscreen player. Over a custom
-  // background they read as mismatched grey rectangles, so the bands are switched off and the
-  // panel content itself fades out at those edges via a mask instead.
-  const fullscreenFadeReset = `${fullscreenSelector} [class*="SyncLyrics_content"]::after{display:none!important;}`
-    + `${fullscreenSelector} [class*="SyncLyrics_content"]{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;mask-image:linear-gradient(180deg,#000 calc(100% - 80px),transparent 100%)!important;}`
-    + `${fullscreenSelector} [class*="PlayQueue_root"]::before,${fullscreenSelector} [class*="PlayQueue_root"]::after{display:none!important;}`
-    + `${fullscreenSelector} [class*="PlayQueue_root"]{-webkit-mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;mask-image:linear-gradient(180deg,transparent 72px,#000 144px,#000 calc(100% - 143px),transparent calc(100% - 71px))!important;}`;
 
   if (gradient) {
     const decor = decorDeclarations({
@@ -332,5 +357,34 @@ export function backgroundCss({ background, imageUrl, blurredUrl = null, themeCo
       + fullscreenFadeReset;
   }
 
+  return css;
+}
+
+/**
+ * CSS for a per-track video background (effective while the track's custom background is a
+ * video and a gradient is not selected). The actual <video> element is managed by the plugin:
+ * inside <ymc-backdrop> for app-wide mode and inside a <ymc-video-backdrop> wrapper in the
+ * fullscreen player for player-only mode. The fullscreen player root keeps transparent so the
+ * wrapper/backdrop shows through; dimming is an ::after overlay above the video.
+ */
+export function videoBackgroundCss({ background, themeColors = null, prefersLight = false }) {
+  if (!background) return null;
+  if (typeof background.gradient === 'string' && findGradient(background.gradient)) return null;
+  if (!background.showInPlayer && !background.showInApp) return null;
+  const fit = ({ cover: 'cover', contain: 'contain', stretch: 'fill' })[background.fit] ?? 'cover';
+  const dim = Number((Number.isFinite(background.dim) ? Math.min(0.8, Math.max(0, background.dim)) : 0.35).toFixed(2));
+  const dimColor = `rgba(0,0,0,${dim})`;
+  let css = `:root{--ymc-video-dim:${dimColor};--ymc-video-fit:${fit};}ymc-backdrop{display:none;}`;
+  if (background.showInApp) {
+    const backdropRule = 'ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}';
+    css += appWideLayersCss(backdropRule, themeColors, prefersLight);
+  }
+  // The fullscreen root becomes its own stacking context so the video wrapper sits at z-index:-1:
+  // above the root's transparent background, below all in-flow player content and controls.
+  css += `${fullscreenSelector}{isolation:isolate;background-color:transparent!important;background-image:none!important;}`
+    + 'ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;}'
+    + 'ymc-video-backdrop video,ymc-backdrop video{position:absolute;inset:0;width:100%;height:100%;object-fit:var(--ymc-video-fit,cover);pointer-events:none;}'
+    + 'ymc-video-backdrop::after,ymc-backdrop::after{content:"";position:absolute;inset:0;background:var(--ymc-video-dim,rgba(0,0,0,.35));pointer-events:none;}'
+    + fullscreenFadeReset;
   return css;
 }

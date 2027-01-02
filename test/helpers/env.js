@@ -28,6 +28,14 @@ export function createTestEnv({
   });
   const win = dom.window;
   const doc = win.document;
+  // jsdom does not implement media playback; stub the methods so background <video> management
+  // does not spam "Not implemented" errors into test output.
+  const mediaProto = win.HTMLMediaElement?.prototype;
+  if (mediaProto) {
+    mediaProto.load = function load() {};
+    mediaProto.play = function play() { return Promise.resolve(); };
+    mediaProto.pause = function pause() {};
+  }
   const urls = new Map();
   let urlSeq = 0;
   const revoked = [];
