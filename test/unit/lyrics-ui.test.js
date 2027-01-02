@@ -277,6 +277,97 @@ test('toggles ymc-lyrics-open on fullscreen root with panel visibility', async (
   assert.equal(absentUi.getState().visible, false);
 });
 
+test('starts and stops sync interval with panel visibility', async () => {
+  const env = createTestEnv({ html: playerHtml() });
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  const started = [];
+  const cleared = [];
+  let seq = 0;
+  globalThis.setInterval = (fn, ms) => {
+    seq += 1;
+    const timer = { id: seq, fn, ms, unref() {} };
+    started.push(timer);
+    return timer;
+  };
+  globalThis.clearInterval = (timer) => {
+    cleared.push(timer);
+  };
+  let ui = null;
+  try {
+    ui = createUi(env, fakeService(() => SYNCED), { tickMs: 50 });
+    assert.equal(started.length, 0, 'closed panel starts no interval');
+
+    ui.onTrackChange(TRACK_A);
+    await flush();
+    assert.equal(started.length, 0, 'loaded track with closed panel starts no interval');
+
+    const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+    const content = env.doc.querySelector('[class*="FullscreenPlayerDesktopContent_root"]');
+    const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+    const toggle = () => env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+
+    toggle();
+    const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+    assert.equal(panel.parentElement, content, 'panel is mounted in the Content root');
+    assert.equal(started.length, 1, 'interval starts with panel open in Content-root host');
+    assert.equal(started[0].ms, 50);
+    const first = started[0];
+
+    toggle();
+    assert.ok(cleared.includes(first), 'closing the panel clears the interval');
+    assert.equal(started.length, 1);
+
+    toggle();
+    assert.equal(started.length, 2, 'reopening starts a fresh interval');
+    const second = started[1];
+
+    const queue = env.doc.createElement('div');
+    queue.className = 'PlayQueue_root__x';
+    root.appendChild(queue);
+    ui.refresh();
+    assert.equal(panel.hidden, true);
+    assert.ok(cleared.includes(second), 'PlayQueue hiding the panel stops the interval');
+
+    queue.remove();
+    ui.refresh();
+    assert.equal(panel.hidden, false);
+    assert.equal(started.length, 3, 'closing the queue restarts the interval');
+    const third = started[2];
+
+    const native = env.doc.createElement('button');
+    native.className = 'FullscreenPlayerDesktopControls_syncLyricsButton__x';
+    controls.appendChild(native);
+    ui.refresh();
+    assert.ok(cleared.includes(third), 'native sync lyrics stops the interval');
+    assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+
+    native.remove();
+    ui.refresh();
+    assert.equal(started.length, 4, 'interval restarts when native button disappears');
+    const fourth = started[3];
+
+    root.remove();
+    ui.refresh();
+    assert.ok(cleared.includes(fourth), 'missing fullscreen root stops the interval');
+    assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+
+    env.doc.body.appendChild(root);
+    ui.refresh();
+    assert.equal(started.length, 5, 'interval restarts when the fullscreen player returns');
+    const fifth = started[4];
+
+    ui.destroy();
+    ui = null;
+    assert.ok(cleared.includes(fifth), 'destroy clears the running interval');
+    assert.equal(started.length, 5, 'destroy starts no new interval');
+  } finally {
+    ui?.destroy();
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
+});
+
 test('matches native open-panel layout CSS', () => {
   assert.ok(LYRICS_CSS.includes(
     '.ymc-lyrics-open [class*="FullscreenPlayerDesktopContent_fullscreenContent"]',

@@ -384,8 +384,16 @@ export function createLyricsUi({
   }
 
   function updateTickTimer(root) {
-    const shouldRun = Boolean(!destroyed && open && root && panel && panel.parentElement === root
-      && !root.querySelector(NATIVE_BUTTON_SELECTOR));
+    const shouldRun = Boolean(
+      !destroyed
+      && open
+      && root
+      && panel
+      && panel.isConnected
+      && !panel.hidden
+      && root.contains(panel)
+      && !root.querySelector(NATIVE_BUTTON_SELECTOR),
+    );
     if (!shouldRun) {
       stopTickTimer();
       return;
