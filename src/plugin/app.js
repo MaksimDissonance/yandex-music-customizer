@@ -55,6 +55,9 @@ import {
 } from './ui-theme.js';
 import { createUi } from './ui.js';
 import { LAUNCHER_ATTR, LAUNCHER_CSS, LAUNCHER_STYLE_ID, createSidebarLauncher } from './launcher.js';
+import { createLyricsService } from './lyrics-source.js';
+import { createLyricsUi } from './lyrics-ui.js';
+import { createLyricsPrefetcher } from './lyrics-prefetch.js';
 
 const TABS = new Set(['theme', 'background', 'buttons', 'view']);
 const COLOR_KEYS = new Set(['accent', 'background', 'panel', 'text']);
@@ -94,6 +97,9 @@ export class Customizer {
     this.hostElement = null;
     this.backdrop = null;
     this.launcher = null;
+    this.lyrics = null;
+    this.lyricsPrefetcher = null;
+    this.lyricsService = deps.lyricsService ?? null;
 
     // Per-surface custom backgrounds (blobs and object URLs by surface id)
     this.surfaceRuntime = new Map();
@@ -167,6 +173,7 @@ export class Customizer {
     this.ui = createUi(this);
     this.ui.render();
     this._mountLauncher();
+    this._mountLyrics();
     this.doc.addEventListener('keydown', this._onKeyDown, true);
     this.doc.addEventListener('dragover', this._onDragOver);
     this.doc.addEventListener('drop', this._onDrop);
@@ -187,6 +194,7 @@ export class Customizer {
     this.doc.documentElement.style.removeProperty('--ymc-vibe-top');
     this._revokeAllUrls();
     this._clearAllSurfaceRuntime();
+    this._destroyLyrics();
     this._destroyLauncher();
     this.ui?.destroy();
     this.ui = null;
@@ -197,6 +205,8 @@ export class Customizer {
     this.doc.getElementById('ymc-surfaces')?.remove();
     this.doc.getElementById('ymc-move')?.remove();
     this.doc.getElementById('ymc-move-preview')?.remove();
+    this.doc.getElementById('ymc-lyrics-style')?.remove();
+    this.doc.querySelectorAll('[data-ymc-lyrics]').forEach((node) => node.remove());
     this.backdrop?.remove();
     this.backdrop = null;
     this.doc.documentElement.classList.remove('ymc-app-bg');
@@ -1264,6 +1274,7 @@ export class Customizer {
     this._clearTrackCustomImage();
     this._clearCurrentCover();
     this.track = track ?? null;
+    this.lyrics?.onTrackChange(this.track);
     this.trackAssetsLoaded = !track;
     // Show the high-res remote cover (1000x1000) instantly; once fetched, it is swapped
     // for a local object URL of the same image so blur/caching work offline.
@@ -1491,7 +1502,7 @@ export class Customizer {
     if (el === this.hostElement || el === this.backdrop) return true;
     try {
       if (this.hostElement?.contains(el)) return true;
-      if (el.closest?.('ymc-customizer, ymc-backdrop, [data-ymc-launcher]')) return true;
+      if (el.closest?.('ymc-customizer, ymc-backdrop, [data-ymc-launcher], [data-ymc-lyrics], [data-ymc-lyrics-toggle]')) return true;
     } catch {
       return false;
     }
@@ -1936,6 +1947,28 @@ export class Customizer {
       onLayout: () => this._syncTriggerPosition(),
     });
     this._syncTriggerPosition();
+  }
+
+  _mountLyrics() {
+    const service = this.lyricsService ?? createLyricsService({ fetchImpl: this.fetchImpl, idb: this.idb });
+    this.lyrics = createLyricsUi({
+      doc: this.doc,
+      win: this.win,
+      service,
+      getTrack: () => this.track,
+    });
+    this.lyricsPrefetcher = createLyricsPrefetcher({
+      doc: this.doc,
+      win: this.win,
+      service,
+    });
+  }
+
+  _destroyLyrics() {
+    this.lyricsPrefetcher?.destroy();
+    this.lyricsPrefetcher = null;
+    this.lyrics?.destroy();
+    this.lyrics = null;
   }
 
   /**
