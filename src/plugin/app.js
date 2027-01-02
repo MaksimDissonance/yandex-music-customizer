@@ -1319,9 +1319,16 @@ export class Customizer {
       this.trackPollTimer?.unref?.();
     }
     try {
-      if (typeof MutationObserver !== 'undefined' && this.doc.body) {
-        this.trackObserver = new MutationObserver(() => this._scheduleTrackCheck());
-        this.trackObserver.observe(this.doc.body, { childList: true, subtree: true, characterData: true });
+      const MutationObserverCtor = this.win?.MutationObserver ?? globalThis.MutationObserver;
+      if (typeof MutationObserverCtor === 'function' && this.doc.body) {
+        this.trackObserver = new MutationObserverCtor(() => this._scheduleTrackCheck());
+        this.trackObserver.observe(this.doc.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['aria-label', 'data-test-id'],
+        });
       }
     } catch {
       this.trackObserver = null;
@@ -2237,6 +2244,36 @@ export class Customizer {
     try { video.pause?.(); } catch { /* ignore */ }
   }
 
+  _isTrackPlaying() {
+    const root = this.doc.querySelector?.('[class*="FullscreenPlayerDesktop_root"]');
+    if (root) {
+      if (root.querySelector?.('button[aria-label="Пауза"]')) return true;
+      if (root.querySelector?.('button[aria-label="Воспроизведение"]')) return false;
+    }
+    const bar = this.doc.querySelector?.('[data-test-id="PLAYERBAR_DESKTOP"], [class*="VibePlayerBar_root"]');
+    if (bar) {
+      if (bar.querySelector?.('[data-test-id="PAUSE_BUTTON"], button[aria-label="Пауза"]')) return true;
+      if (bar.querySelector?.('[data-test-id="PLAY_BUTTON"], button[aria-label="Воспроизведение"]')) return false;
+    }
+    const state = this.win?.navigator?.mediaSession?.playbackState;
+    if (state === 'playing') return true;
+    if (state === 'paused') return false;
+    return true;
+  }
+
+  _applyBackgroundVideoPlayback(video, playing) {
+    if (!video) return;
+    if (playing) {
+      video.removeAttribute?.('data-ymc-video-paused');
+      this._playBackgroundVideo(video);
+    } else {
+      if (video.getAttribute?.('data-ymc-video-paused') !== '') {
+        video.setAttribute?.('data-ymc-video-paused', '');
+      }
+      this._stopBackgroundVideo(video);
+    }
+  }
+
   /**
    * Keeps background <video> elements in sync with the effective background:
    * app-wide mode renders the video inside <ymc-backdrop>, player-only mode inside a
@@ -2248,6 +2285,7 @@ export class Customizer {
     const isPlayer = Boolean(active && !isApp && (bg?.showInPlayer || bg?.showInApp));
     const url = active ? eff.url : null;
     const fit = ({ cover: 'cover', contain: 'contain', stretch: 'fill' })[bg?.fit] ?? 'cover';
+    const playing = this._isTrackPlaying();
 
     const backdrop = this.backdrop;
     if (backdrop) {
@@ -2262,7 +2300,7 @@ export class Customizer {
           try { video.load?.(); } catch { /* ignore */ }
         }
         video.style.objectFit = fit;
-        this._playBackgroundVideo(video);
+        this._applyBackgroundVideoPlayback(video, playing);
       } else if (video) {
         this._stopBackgroundVideo(video);
         video.remove();
@@ -2287,7 +2325,7 @@ export class Customizer {
             try { video.load?.(); } catch { /* ignore */ }
           }
           video.style.objectFit = fit;
-          this._playBackgroundVideo(video);
+          this._applyBackgroundVideoPlayback(video, playing);
         }
         for (const other of wrappers) {
           if (other !== wrap) {

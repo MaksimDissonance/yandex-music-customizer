@@ -41,8 +41,8 @@ async function cleanTrack(key) {
   await deleteAssetBlob(trackVideoAssetKey(key));
 }
 
-async function setup({ tracks = [makeTrack(1)], currentIndex = 0 } = {}) {
-  const env = createTestEnv({ html: FULLSCREEN_HTML });
+async function setup({ tracks = [makeTrack(1)], currentIndex = 0, html = FULLSCREEN_HTML } = {}) {
+  const env = createTestEnv({ html });
   const state = { current: tracks[currentIndex] };
   const app = new Customizer({
     ...env.deps,
@@ -76,8 +76,11 @@ test('videoBackgroundCss renders video rules for player-only and app-wide modes'
   });
   assert.ok(playerOnly.includes('--ymc-video-dim:rgba(0,0,0,0.35)'));
   assert.ok(playerOnly.includes('--ymc-video-fit:cover'));
-  assert.ok(playerOnly.includes('ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;}'));
+  assert.ok(playerOnly.includes('ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;background-color:#000;}'));
   assert.ok(playerOnly.includes('[class*="FullscreenPlayerDesktop_root"]{isolation:isolate;background-color:transparent!important;background-image:none!important;}'));
+  assert.ok(playerOnly.includes('ymc-video-backdrop video,ymc-backdrop video{'));
+  assert.ok(playerOnly.includes('opacity:1;transition:opacity .6s ease;will-change:opacity;}'));
+  assert.ok(playerOnly.includes('ymc-video-backdrop video[data-ymc-video-paused],ymc-backdrop video[data-ymc-video-paused]{opacity:0;}'));
   assert.ok(playerOnly.includes('SyncLyrics_content"]::after{display:none!important;}'));
   assert.ok(!playerOnly.includes('html.ymc-app-bg'));
 
@@ -87,7 +90,7 @@ test('videoBackgroundCss renders video rules for player-only and app-wide modes'
   });
   assert.ok(appWide.includes('--ymc-video-fit:fill'));
   assert.ok(appWide.includes('--ymc-video-dim:rgba(0,0,0,0.5)'));
-  assert.ok(appWide.includes('ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}'));
+  assert.ok(appWide.includes('ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background-color:#000;}'));
   assert.ok(appWide.includes('html.ymc-app-bg [class*="CommonLayout_root"]{background-color:transparent!important;background-image:none!important;}'));
 });
 
@@ -205,6 +208,106 @@ test('invalid video files are rejected without touching the current background',
     assert.match(huge.error, /200 МБ/);
     assert.equal(app.getViewState().trackIsVideo, false);
     assert.equal(env.doc.querySelector('ymc-video-backdrop[data-ymc-video-backdrop]'), null);
+  } finally {
+    app.destroy();
+    await cleanTrack(track.key);
+  }
+});
+
+test('background video fades out and pauses with the track, then resumes on play', async () => {
+  const track = makeTrack(15);
+  const html = `<div class="FullscreenPlayerDesktop_root___x">
+    <div class="FullscreenPlayerDesktopContent_root__x">
+      <button type="button" aria-label="Пауза">Pause</button>
+    </div>
+  </div>`;
+  const { env, app } = await setup({ tracks: [track], html });
+  try {
+    await app.assignTrackBackground(videoFile(env));
+    const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+    const video = root.querySelector('ymc-video-backdrop video');
+    assert.ok(video);
+    assert.equal(video.hasAttribute('data-ymc-video-paused'), false, 'plays while the track is playing');
+    assert.equal(app._isTrackPlaying(), true);
+
+    let playCalls = 0;
+    let pauseCalls = 0;
+    video.play = () => { playCalls += 1; return Promise.resolve(); };
+    video.pause = () => { pauseCalls += 1; };
+    const button = root.querySelector('button[aria-label="Пауза"]');
+
+    // Pausing the track changes the control's aria-label; the plugin observer catches it
+    // and fades the video out.
+    button.setAttribute('aria-label', 'Воспроизведение');
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal(app._isTrackPlaying(), false);
+    assert.equal(video.getAttribute('data-ymc-video-paused'), '');
+    assert.equal(pauseCalls, 1, 'video is paused too');
+    assert.equal(playCalls, 0);
+
+    // App-wide mode keeps the video paused/faded while the track is paused.
+    app.setBackgroundOption({ showInApp: true });
+    const bgVideo = env.doc.querySelector('ymc-backdrop video');
+    assert.ok(bgVideo);
+    assert.equal(bgVideo.getAttribute('data-ymc-video-paused'), '');
+    let bgPlayCalls = 0;
+    let bgPauseCalls = 0;
+    bgVideo.play = () => { bgPlayCalls += 1; return Promise.resolve(); };
+    bgVideo.pause = () => { bgPauseCalls += 1; };
+    app._syncVideoFromState();
+    assert.equal(bgVideo.getAttribute('data-ymc-video-paused'), '');
+    assert.equal(bgPlayCalls, 0);
+    assert.equal(bgPauseCalls, 1);
+
+    // Resuming removes the paused attribute (CSS fades the video back in) and plays it.
+    button.setAttribute('aria-label', 'Пауза');
+    app._syncVideoFromState();
+    assert.equal(app._isTrackPlaying(), true);
+    assert.equal(bgVideo.hasAttribute('data-ymc-video-paused'), false);
+    assert.equal(bgPlayCalls, 1);
+
+    app.setBackgroundOption({ showInApp: false });
+    const wrapVideo = root.querySelector('ymc-video-backdrop video');
+    assert.ok(wrapVideo);
+    assert.equal(wrapVideo.hasAttribute('data-ymc-video-paused'), false);
+  } finally {
+    app.destroy();
+    await cleanTrack(track.key);
+  }
+});
+
+test('background video follows mediaSession playbackState when player controls are absent', async () => {
+  const track = makeTrack(16);
+  const env = createTestEnv({ html: FULLSCREEN_HTML });
+  Object.defineProperty(env.win.navigator, 'mediaSession', {
+    value: { playbackState: 'paused' },
+    configurable: true,
+  });
+  const app = new Customizer({
+    ...env.deps,
+    readTrack: () => track,
+    fetchImpl: null,
+    trackPollMs: 0,
+  });
+  await app.init();
+  await app.syncTrack();
+  try {
+    await app.assignTrackBackground(videoFile(env));
+    const video = env.doc.querySelector('ymc-video-backdrop video');
+    assert.ok(video);
+    assert.equal(video.getAttribute('data-ymc-video-paused'), '', 'paused video starts hidden');
+    let played = 0;
+    let paused = 0;
+    video.play = () => { played += 1; return Promise.resolve(); };
+    video.pause = () => { paused += 1; };
+    app._syncVideoFromState();
+    assert.equal(played, 0);
+    assert.equal(paused, 1);
+
+    env.win.navigator.mediaSession.playbackState = 'playing';
+    app._syncVideoFromState();
+    assert.equal(video.hasAttribute('data-ymc-video-paused'), false);
+    assert.equal(played, 1);
   } finally {
     app.destroy();
     await cleanTrack(track.key);

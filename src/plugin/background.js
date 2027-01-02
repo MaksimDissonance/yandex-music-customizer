@@ -376,14 +376,16 @@ export function videoBackgroundCss({ background, themeColors = null, prefersLigh
   const dimColor = `rgba(0,0,0,${dim})`;
   let css = `:root{--ymc-video-dim:${dimColor};--ymc-video-fit:${fit};}ymc-backdrop{display:none;}`;
   if (background.showInApp) {
-    const backdropRule = 'ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}';
+    const backdropRule = 'ymc-backdrop{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background-color:#000;}';
     css += appWideLayersCss(backdropRule, themeColors, prefersLight);
   }
   // The fullscreen root becomes its own stacking context so the video wrapper sits at z-index:-1:
   // above the root's transparent background, below all in-flow player content and controls.
+  // Paused tracks fade the video out smoothly (black wrapper behind it), like mobile Yandex Music.
   css += `${fullscreenSelector}{isolation:isolate;background-color:transparent!important;background-image:none!important;}`
-    + 'ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;}'
-    + 'ymc-video-backdrop video,ymc-backdrop video{position:absolute;inset:0;width:100%;height:100%;object-fit:var(--ymc-video-fit,cover);pointer-events:none;}'
+    + 'ymc-video-backdrop{display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;background-color:#000;}'
+    + 'ymc-video-backdrop video,ymc-backdrop video{position:absolute;inset:0;width:100%;height:100%;object-fit:var(--ymc-video-fit,cover);pointer-events:none;opacity:1;transition:opacity .6s ease;will-change:opacity;}'
+    + 'ymc-video-backdrop video[data-ymc-video-paused],ymc-backdrop video[data-ymc-video-paused]{opacity:0;}'
     + 'ymc-video-backdrop::after,ymc-backdrop::after{content:"";position:absolute;inset:0;background:var(--ymc-video-dim,rgba(0,0,0,.35));pointer-events:none;}'
     + fullscreenFadeReset;
   return css;
