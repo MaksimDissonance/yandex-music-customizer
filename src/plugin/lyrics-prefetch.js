@@ -2,10 +2,9 @@
 // track rows one by one (with a pause between requests) and warms the lyrics cache via the
 // injected service, skipping rows that are already fresh or were already attempted.
 
-import { lyricsCacheKey } from './lyrics.js';
+import { lyricsCacheKey, hasPlayerMarkup } from './lyrics.js';
 
 const PLAYLIST_URL_RE = /\/playlists\?playlistUuid=/;
-const PLAYER_MARKUP_SELECTOR = 'input[aria-label="Управление таймкодом"], [class*="FullscreenPlayerDesktop_root"]';
 
 function parseDurationSec(text) {
   const value = String(text ?? '').trim();
@@ -68,9 +67,11 @@ export function createLyricsPrefetcher({
   let debounceTimer = null;
   let waitTimer = null;
   let waitResolve = null;
-  let generation = 0;
-  let runningToken = null;
   let lastUrl = null;
+  let activeRun = null;
+  let rerun = false;
+  let exhausted = false;
+  let rowSignature = null;
   const attempted = new Set();
 
   function readUrl() {
@@ -103,21 +104,17 @@ export function createLyricsPrefetcher({
     });
   }
 
-  // Detects URL changes: any change resets the attempted set and invalidates the running loop.
+  // Detects URL changes: any change resets the attempted set and wakes the loop.
   function refreshUrl() {
     const url = readUrl();
     if (url !== lastUrl) {
       lastUrl = url;
       attempted.clear();
-      generation += 1;
-      runningToken = null;
+      exhausted = false;
+      rowSignature = null;
       cancelWait();
     }
     return url;
-  }
-
-  function hasPlayerMarkup() {
-    return Boolean(doc?.querySelector?.(PLAYER_MARKUP_SELECTOR));
   }
 
   function isFresh(row) {
@@ -128,8 +125,18 @@ export function createLyricsPrefetcher({
     }
   }
 
-  function nextCandidate() {
-    for (const row of readPlaylistRows(doc)) {
+  function currentRowsState() {
+    const rows = readPlaylistRows(doc);
+    const signature = rows.map((row) => `${lyricsCacheKey(row)}:${row.durationSec ?? ''}`).join('\n');
+    if (signature !== rowSignature) {
+      rowSignature = signature;
+      exhausted = false;
+    }
+    return rows;
+  }
+
+  function nextCandidate(rows) {
+    for (const row of rows) {
       const key = lyricsCacheKey(row);
       if (attempted.has(key)) continue;
       if (isFresh(row)) continue;
@@ -138,41 +145,56 @@ export function createLyricsPrefetcher({
     return null;
   }
 
-  async function runLoop(token) {
+  async function runLoop() {
     try {
-      while (!destroyed && token === generation) {
+      while (!destroyed) {
         const url = refreshUrl();
-        if (token !== generation) break;
-        if (!isPlaylistUrl(url)) break;
-        if (!hasPlayerMarkup()) break;
-        const row = nextCandidate();
-        if (!row) break;
+        if (!isPlaylistUrl(url) || !hasPlayerMarkup(doc)) break;
+        const rows = currentRowsState();
+        if (exhausted) break;
+        const row = nextCandidate(rows);
+        if (!row) {
+          exhausted = true;
+          break;
+        }
         attempted.add(lyricsCacheKey(row));
+        let result = null;
         try {
-          await service?.load?.(row, { durationSec: row.durationSec });
+          result = await service?.load?.(row, { durationSec: row.durationSec });
         } catch {
           // Prefetch is best-effort.
         }
-        if (destroyed || token !== generation) break;
-        refreshUrl();
-        if (token !== generation) break;
+        if (destroyed) break;
+        const nextUrl = refreshUrl();
+        if (!isPlaylistUrl(nextUrl) || !hasPlayerMarkup(doc)) break;
+        if (result?.fromCache) continue;
         await waitDelay(delayMs);
-        if (destroyed || token !== generation) break;
+        if (destroyed) break;
       }
     } finally {
-      if (runningToken === token) runningToken = null;
+      activeRun = null;
+      if (!destroyed && rerun) {
+        rerun = false;
+        sync();
+      }
     }
   }
 
   function sync() {
     if (destroyed) return;
     const url = refreshUrl();
-    if (!isPlaylistUrl(url)) return;
-    if (!hasPlayerMarkup()) return;
-    if (runningToken === generation) return;
-    const token = generation;
-    runningToken = token;
-    runLoop(token);
+    if (!isPlaylistUrl(url) || !hasPlayerMarkup(doc)) return;
+    if (activeRun) {
+      rerun = true;
+      return;
+    }
+    const rows = currentRowsState();
+    if (exhausted) return;
+    if (!nextCandidate(rows)) {
+      exhausted = true;
+      return;
+    }
+    activeRun = runLoop();
   }
 
   function scheduleSync() {
@@ -204,8 +226,8 @@ export function createLyricsPrefetcher({
     sync,
     destroy() {
       destroyed = true;
-      generation += 1;
-      runningToken = null;
+      activeRun = null;
+      rerun = false;
       attempted.clear();
       if (debounceTimer) {
         clearTimeout(debounceTimer);

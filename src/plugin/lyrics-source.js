@@ -32,7 +32,7 @@ function isValidCacheEntry(entry) {
   );
 }
 
-function materialize(entry, key, durationSec) {
+function materialize(entry, key, durationSec, fromCache = false) {
   const effectiveDuration = durationSec ?? entry.durationSec ?? null;
   const status = entry.status;
   let lines = [];
@@ -48,6 +48,7 @@ function materialize(entry, key, durationSec) {
     approximate: status === 'approximate',
     lines,
     durationSec: effectiveDuration,
+    fromCache,
   };
 }
 
@@ -103,12 +104,14 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
         return { ok: false, status: response?.status ?? 0 };
       }
       let data = null;
+      let parseError = false;
       try {
         data = await response.json();
       } catch {
         data = null;
+        parseError = true;
       }
-      return { ok: true, data };
+      return { ok: true, data, parseError };
     })();
     try {
       return await Promise.race([operation, parentAbort, timeout]);
@@ -128,6 +131,11 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
       return null;
     }
     if (!response.ok) {
+      if (response.status === NOT_FOUND_HTTP_STATUS) return [];
+      state.hadError = true;
+      return null;
+    }
+    if (response.parseError) {
       state.hadError = true;
       return null;
     }
@@ -150,7 +158,7 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
       const syncedLyrics = typeof candidate.syncedLyrics === 'string' ? candidate.syncedLyrics : '';
       if (!syncedLyrics.trim()) continue;
       const parsed = parseLrc(syncedLyrics);
-      if (parsed.synced === true) {
+      if (parsed.synced === true && parsed.lines.length > 0) {
         return { status: 'synced', source: 'lrclib', lines: parsed.lines };
       }
     }
@@ -199,6 +207,10 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
         if (response.status !== NOT_FOUND_HTTP_STATUS) state.hadError = true;
         return null;
       }
+    }
+    if (response.parseError) {
+      state.hadError = true;
+      return null;
     }
     const lyrics = typeof response.data?.lyrics === 'string' ? response.data.lyrics : '';
     if (!lyrics.trim()) return null;
@@ -249,6 +261,7 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
       parsed = null;
     }
     if (!isValidCacheEntry(parsed)) return null;
+    if (memory.has(key)) return memory.get(key);
     memory.set(key, parsed);
     return parsed;
   }
@@ -262,7 +275,7 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
     }
   }
 
-  async function fetchAndStore(track, key, durationSec, signal) {
+  async function fetchAndStore(track, key, durationSec, signal, id) {
     let raw;
     try {
       raw = await performFetch(track, durationSec, signal);
@@ -278,29 +291,50 @@ export function createLyricsService({ fetchImpl, idb, now, timeoutMs } = {}) {
         approximate: false,
         lines: [],
         durationSec: durationSec ?? null,
+        fromCache: false,
       };
     }
     const entry = createEntry(raw, durationSec);
-    await writeCache(key, entry);
-    return materialize(entry, key, durationSec);
+    if (latest.get(key) === id) await writeCache(key, entry);
+    return materialize(entry, key, durationSec, false);
+  }
+
+  let requestSeq = 0;
+  const latest = new Map();
+
+  function canJoin(entry, durationSec) {
+    if (entry.durationSec == null || durationSec == null) return true;
+    return Math.abs(entry.durationSec - durationSec) <= 2;
+  }
+
+  function startRequest(track, key, durationSec, signal, force = false) {
+    const id = (requestSeq += 1);
+    latest.set(key, id);
+    const promise = (async () => {
+      if (!force) {
+        const entry = await readCache(key);
+        if (isEntryUsable(entry, durationSec, nowFn())) {
+          return materialize(entry, key, durationSec, true);
+        }
+      }
+      return fetchAndStore(track, key, durationSec, signal, id);
+    })().finally(() => {
+      const current = inFlight.get(key);
+      if (current && current.id === id) inFlight.delete(key);
+    });
+    inFlight.set(key, { promise, durationSec, id });
+    return promise;
   }
 
   function load(track, { durationSec = null, force = false, signal = null } = {}) {
     const key = lyricsCacheKey(track);
-    if (force) return fetchAndStore(track, key, durationSec, signal);
+    if (force) {
+      inFlight.delete(key);
+      return startRequest(track, key, durationSec, signal, true);
+    }
     const existing = inFlight.get(key);
-    if (existing) return existing;
-    const promise = (async () => {
-      const entry = await readCache(key);
-      if (isEntryUsable(entry, durationSec, nowFn())) {
-        return materialize(entry, key, durationSec);
-      }
-      return fetchAndStore(track, key, durationSec, signal);
-    })().finally(() => {
-      if (inFlight.get(key) === promise) inFlight.delete(key);
-    });
-    inFlight.set(key, promise);
-    return promise;
+    if (existing && canJoin(existing, durationSec)) return existing.promise;
+    return startRequest(track, key, durationSec, signal);
   }
 
   function isFresh(track, nowMs = nowFn()) {

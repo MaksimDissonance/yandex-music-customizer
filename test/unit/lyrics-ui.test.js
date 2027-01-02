@@ -59,6 +59,7 @@ function fakeService(impl) {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function createUi(env, service, options = {}) {
   return createLyricsUi({
@@ -722,4 +723,152 @@ test('does nothing without player markup and cleans up on destroy', async (t) =>
   assert.equal(service.calls.length, 0);
 
   ui.destroy();
+});
+
+test('passes AbortSignal to service.load, aborts previous on track change and destroy without error', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService((track, opts) => new Promise((_resolve, reject) => {
+    opts.signal?.addEventListener('abort', () => {
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  }));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  assert.equal(service.calls.length, 1);
+  const signalA = service.calls[0].opts.signal;
+  assert.ok(signalA, 'load receives an AbortSignal');
+  assert.equal(typeof signalA.aborted, 'boolean');
+  assert.equal(signalA.aborted, false);
+
+  ui.onTrackChange(TRACK_B);
+  assert.equal(service.calls.length, 2);
+  assert.equal(signalA.aborted, true, 'switching tracks aborts the previous request');
+  const signalB = service.calls[1].opts.signal;
+  assert.ok(signalB);
+  assert.notEqual(signalB, signalA);
+  assert.equal(signalB.aborted, false);
+  await flush();
+  assert.equal(ui.getState().status, 'loading', 'abort rejection does not show error state');
+
+  ui.destroy();
+  assert.equal(signalB.aborted, true, 'destroy aborts an in-flight request');
+});
+
+test('skips loading while native sync lyrics button is present and loads when it disappears', async (t) => {
+  const env = createTestEnv({ html: playerHtml({ native: true }) });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(service.calls.length, 0, 'no load with native sync lyrics');
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+
+  env.doc.querySelector('[class*="syncLyricsButton"]').remove();
+  ui.refresh();
+  assert.equal(service.calls.length, 1, 'load starts once native button disappears');
+  await flush();
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-toggle]'));
+});
+
+test('aborts an in-flight load when native sync lyrics appears', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => new Promise(() => {}));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  const signalA = service.calls[0].opts.signal;
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const native = env.doc.createElement('button');
+  native.className = 'FullscreenPlayerDesktopControls_syncLyricsButton__x';
+  controls.appendChild(native);
+  ui.refresh();
+  assert.equal(signalA.aborted, true, 'native button aborts in-flight load');
+  assert.equal(service.calls.length, 1);
+
+  native.remove();
+  ui.refresh();
+  assert.equal(service.calls.length, 2, 'load restarts after native button disappears');
+});
+
+test('maps service.load rejection to error state with retry', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => Promise.reject(new Error('boom')));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.equal(ui.getState().status, 'error');
+  assert.match(panel.textContent, /Не удалось загрузить текст/);
+  assert.ok(panel.querySelector('[data-ymc-lyrics-retry]'));
+});
+
+test('resumes paused playback without jumping back on paused to playing transition', async (t) => {
+  const env = createTestEnv({ html: playerHtml({ playing: true, time: '10', max: '200' }) });
+  let clock = 0;
+  const ui = createUi(env, fakeService(() => SYNCED), { now: () => clock });
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const pauseButton = env.doc.querySelector('button[aria-label="Пауза"]');
+
+  clock = 0;
+  ui.tick();
+  assert.equal(ui.getState().activeIndex, 0);
+  pauseButton.setAttribute('aria-label', 'Воспроизведение');
+  clock = 500;
+  ui.tick();
+  assert.equal(ui.getState().activeIndex, 1, 'paused frozen at 10.5 s');
+  assert.equal(ui.getState().paused, true);
+
+  clock = 1300;
+  ui.tick();
+  assert.equal(ui.getState().activeIndex, 1);
+
+  pauseButton.setAttribute('aria-label', 'Пауза');
+  clock = 1300;
+  ui.tick();
+  assert.equal(ui.getState().paused, false);
+  assert.equal(ui.getState().activeIndex, 1, 'resume continues from frozen position, no jump to 10 s');
+
+  clock = 1900;
+  ui.tick();
+  assert.equal(ui.getState().activeIndex, 1, 'interpolates forward from resumed anchor');
+});
+
+test('restores toggle and panel via MutationObserver without manual refresh', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service, { debounceMs: 5 });
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const content = env.doc.querySelector('[class*="FullscreenPlayerDesktopContent_root"]');
+
+  button.remove();
+  panel.remove();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+
+  await wait(80);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button, 'observer restores toggle');
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), panel, 'observer restores panel');
+  assert.equal(button.parentElement, controls);
+  assert.equal(panel.parentElement, content);
 });

@@ -58,6 +58,7 @@ test('uses cached synced lyrics without network', async () => {
   assert.equal(first.lines[0].timeMs, 5000);
   assert.equal(first.durationSec, 130);
   assert.equal(first.key, lyricsCacheKey(TRACK));
+  assert.equal(first.fromCache, false);
   assert.equal(fetchImpl.calls.length, 1);
   assert.equal(
     fetchImpl.calls[0].url,
@@ -83,7 +84,11 @@ test('uses cached synced lyrics without network', async () => {
   const second = await secondService.load(TRACK, { durationSec: 130 });
   assert.equal(second.status, 'synced');
   assert.deepEqual(second.lines, first.lines);
+  assert.equal(second.fromCache, true);
   assert.equal(failingFetch.calls.length, 0);
+
+  const third = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(third.fromCache, true);
 });
 
 test('falls back to plain lyrics with estimated timings', async () => {
@@ -415,4 +420,211 @@ test('propagates parent abort without caching and clears the in-flight entry', a
   mode = 'ok';
   const recovered = await service.load(TRACK, { durationSec: 130 });
   assert.equal(recovered.status, 'synced');
+});
+
+test('falls back to plainLyrics when syncedLyrics has timestamps but no text', async () => {
+  const env = await setup();
+  const fetchImpl = makeFetch(() => jsonResponse([
+    { trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: '[00:00.00]', plainLyrics: 'a\nb' },
+  ]));
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb });
+
+  const result = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(result.status, 'approximate');
+  assert.equal(result.approximate, true);
+  assert.equal(result.source, 'lrclib');
+  assert.deepEqual(result.lines, estimateTimings(['a', 'b'], 130));
+  assert.equal(fetchImpl.calls.length, 1);
+});
+
+test('treats malformed 2xx JSON as error instead of authoritative empty', async () => {
+  const env = await setup();
+  const fetchImpl = makeFetch((url) => {
+    if (url.startsWith('https://lrclib.net/')) {
+      return { ok: true, status: 200, json: async () => { throw new SyntaxError('bad json'); } };
+    }
+    return jsonResponse({ error: 'No lyrics found' }, { ok: false, status: 404 });
+  });
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb });
+
+  const result = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(result.status, 'error');
+  assert.equal(result.approximate, false);
+  assert.equal(result.lines.length, 0);
+  assert.equal(result.fromCache, false);
+  assert.equal(service.isFresh(TRACK), false);
+
+  const ovhMalformed = makeFetch((url) => {
+    if (url.startsWith('https://lrclib.net/')) return jsonResponse([]);
+    return { ok: true, status: 200, json: async () => { throw new SyntaxError('bad json'); } };
+  });
+  const service2 = createLyricsService({ fetchImpl: ovhMalformed, idb: env.deps.idb });
+  const result2 = await service2.load(TRACK, { durationSec: 130 });
+  assert.equal(result2.status, 'error');
+  assert.equal(service2.isFresh(TRACK), false);
+});
+
+test('LRCLIB 404 and lyrics.ovh 404 produce cached notFound', async () => {
+  const env = await setup();
+  let now = 1_700_000_000_000;
+  const fetchImpl = makeFetch((url) => {
+    if (url.startsWith('https://lrclib.net/')) {
+      return jsonResponse({ error: 'No lyrics found' }, { ok: false, status: 404 });
+    }
+    return jsonResponse({ error: 'No lyrics found' }, { ok: false, status: 404 });
+  });
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb, now: () => now });
+
+  const result = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(result.status, 'notFound');
+  assert.equal(result.lines.length, 0);
+  assert.equal(service.isFresh(TRACK), true);
+  const callsAfter = fetchImpl.calls.length;
+
+  const cached = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(cached.status, 'notFound');
+  assert.equal(cached.fromCache, true);
+  assert.equal(fetchImpl.calls.length, callsAfter);
+
+  now += NOT_FOUND_TTL_MS;
+  assert.equal(service.isFresh(TRACK), false);
+});
+
+test('forced load supersedes an older in-flight request without older write overwriting cache', async () => {
+  const env = await setup();
+  let releaseFirst;
+  let firstStartedResolve;
+  const firstStarted = new Promise((resolve) => { firstStartedResolve = resolve; });
+  const gate = new Promise((resolve) => { releaseFirst = resolve; });
+  const fetchImpl = makeFetch(async () => {
+    if (fetchImpl.calls.length === 1) {
+      firstStartedResolve();
+      await gate;
+      return jsonResponse([
+        { trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: null, plainLyrics: 'old\nold2' },
+      ]);
+    }
+    return jsonResponse([
+      { trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: LRC },
+    ]);
+  });
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb });
+
+  const p1 = service.load(TRACK, { durationSec: 130 });
+  await firstStarted;
+  const p2 = service.load(TRACK, { durationSec: 130, force: true });
+  assert.notEqual(p2, p1);
+  const r2 = await p2;
+  assert.equal(r2.status, 'synced');
+  assert.equal(r2.fromCache, false);
+
+  releaseFirst();
+  const r1 = await p1;
+  assert.equal(r1.status, 'approximate');
+  assert.equal(fetchImpl.calls.length, 2);
+
+  const raw = await loadAssetBlob(LYRICS_CACHE_PREFIX + lyricsCacheKey(TRACK), env.deps.idb);
+  const record = JSON.parse(raw);
+  assert.equal(record.status, 'synced');
+
+  const cached = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(cached.status, 'synced');
+  assert.equal(cached.fromCache, true);
+  assert.deepEqual(cached.lines, r2.lines);
+  assert.equal(fetchImpl.calls.length, 2);
+});
+
+test('non-force load with duration differing by more than 2s starts its own request', async () => {
+  const env = await setup();
+  let releaseFirst;
+  let firstStartedResolve;
+  const firstStarted = new Promise((resolve) => { firstStartedResolve = resolve; });
+  const gate = new Promise((resolve) => { releaseFirst = resolve; });
+  const fetchImpl = makeFetch(async () => {
+    if (fetchImpl.calls.length === 1) {
+      firstStartedResolve();
+      await gate;
+      return jsonResponse([
+        { trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: null, plainLyrics: 'a\nb' },
+      ]);
+    }
+    return jsonResponse([
+      { trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: LRC },
+    ]);
+  });
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb });
+
+  const p1 = service.load(TRACK, { durationSec: 130 });
+  const joined = service.load(TRACK, { durationSec: 132 });
+  assert.equal(joined, p1, 'duration within 2s joins the in-flight request');
+  await firstStarted;
+  const p2 = service.load(TRACK, { durationSec: 140 });
+  assert.notEqual(p2, p1, 'duration differing by more than 2s starts a new request');
+  const r2 = await p2;
+  assert.equal(r2.status, 'synced');
+  assert.equal(fetchImpl.calls.length, 2);
+
+  releaseFirst();
+  await p1;
+  assert.equal(fetchImpl.calls.length, 2);
+});
+
+test('fetchImpl null yields uncached error without throwing', async () => {
+  const env = await setup();
+  const service = createLyricsService({ fetchImpl: null, idb: env.deps.idb });
+  const result = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(result.status, 'error');
+  assert.equal(result.approximate, false);
+  assert.equal(result.lines.length, 0);
+  assert.equal(result.fromCache, false);
+  assert.equal(service.isFresh(TRACK), false);
+});
+
+test('isFresh is positive for cached synced and approximate lyrics', async () => {
+  const env = await setup();
+  let mode = 'synced';
+  const fetchImpl = makeFetch(() => (mode === 'synced'
+    ? jsonResponse([{ trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: LRC }])
+    : jsonResponse([{ trackName: 'ЯЛРС', artistName: 'SODA LUV', duration: 130, syncedLyrics: null, plainLyrics: 'a\nb' }])));
+  const service = createLyricsService({ fetchImpl, idb: env.deps.idb });
+
+  const synced = await service.load(TRACK, { durationSec: 130 });
+  assert.equal(synced.status, 'synced');
+  assert.equal(service.isFresh(TRACK), true);
+
+  await deleteAssetsDb();
+  mode = 'plain';
+  const plainService = createLyricsService({ fetchImpl, idb: env.deps.idb });
+  const approx = await plainService.load(TRACK, { durationSec: 130 });
+  assert.equal(approx.status, 'approximate');
+  assert.equal(plainService.isFresh(TRACK), true);
+});
+
+test('prefetch swallows a rejected load', async () => {
+  const env = await setup();
+  await saveAssetBlob(
+    LYRICS_CACHE_PREFIX + lyricsCacheKey(TRACK),
+    JSON.stringify({
+      version: 1,
+      status: 'synced',
+      source: 'lrclib',
+      durationSec: 130,
+      savedAt: 1_700_000_000_000,
+      lines: [{ timeMs: 5000, text: 'a' }],
+    }),
+    env.deps.idb,
+  );
+  let calls = 0;
+  const service = createLyricsService({
+    fetchImpl: null,
+    idb: env.deps.idb,
+    now: () => {
+      calls += 1;
+      if (calls === 2) throw new Error('now failed');
+      return 1_700_000_000_000;
+    },
+  });
+
+  await assert.doesNotReject(service.prefetch(TRACK, { durationSec: 130 }));
+  assert.equal(calls, 2);
 });

@@ -1,9 +1,15 @@
+export const PLAYER_MARKUP_SELECTOR = 'input[aria-label="Управление таймкодом"], [class*="FullscreenPlayerDesktop_root"]';
+
+export function hasPlayerMarkup(doc) {
+  return Boolean(doc?.querySelector?.(PLAYER_MARKUP_SELECTOR));
+}
+
 export function normalizeLyricsText(value) {
   return String(value ?? '')
     .toLowerCase()
     .replace(/ё/g, 'е')
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .replace(/\b(?:feat|ft)\b\.?/g, ' ')
+    .replace(/\b(?:feat\b\.?|ft\.)/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -21,7 +27,6 @@ function fractionToMs(fraction) {
 export function parseLrc(text) {
   const lines = [];
   let offsetMs = 0;
-  let hasTimestamp = false;
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
@@ -42,7 +47,6 @@ export function parseLrc(text) {
       times.push(Number(time[1]) * 60000 + Number(time[2]) * 1000 + fractionToMs(time[3]));
     }
     if (!times.length) continue;
-    hasTimestamp = true;
     const lineText = match[2].replace(/<[^>]+>/g, '').trim();
     if (!lineText) continue;
     for (const timeMs of times) lines.push({ timeMs, text: lineText });
@@ -52,7 +56,7 @@ export function parseLrc(text) {
     text: line.text,
   }));
   adjusted.sort((a, b) => a.timeMs - b.timeMs);
-  return { synced: hasTimestamp, offsetMs, lines: adjusted };
+  return { synced: adjusted.length > 0, offsetMs, lines: adjusted };
 }
 
 export function parsePlainLyrics(text) {

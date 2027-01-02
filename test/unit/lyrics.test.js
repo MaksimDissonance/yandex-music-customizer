@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestEnv } from '../helpers/env.js';
 import {
   normalizeLyricsText, lyricsCacheKey, parseLrc, parsePlainLyrics, estimateTimings,
-  rankCandidates, pickLineIndex, estimatePlaybackMs,
+  rankCandidates, pickLineIndex, estimatePlaybackMs, PLAYER_MARKUP_SELECTOR, hasPlayerMarkup,
 } from '../../src/plugin/lyrics.js';
 
 test('parseLrc parses timestamps, fractions, multiple stamps, metadata and offset', () => {
@@ -24,6 +25,11 @@ test('parseLrc returns synced false for text without timestamps', () => {
   assert.equal(positiveOffset.lines[0].timeMs, 0);
 });
 
+test('parseLrc returns synced false for timestamp-only LRC without non-empty lines', () => {
+  assert.deepEqual(parseLrc('[00:00.00]'), { synced: false, offsetMs: 0, lines: [] });
+  assert.deepEqual(parseLrc('[00:01.00]\n[00:02.00]  '), { synced: false, offsetMs: 0, lines: [] });
+});
+
 test('parsePlainLyrics splits lines and drops blanks', () => {
   assert.deepEqual(parsePlainLyrics(' a \r\n\r\n b \n  c  '), ['a', 'b', 'c']);
 });
@@ -43,6 +49,20 @@ test('lyricsCacheKey normalizes artist and title and ignores parentheticals', ()
   assert.equal(a, 'soda luv|ялрс');
   assert.equal(a, b);
   assert.equal(normalizeLyricsText('Ёжик, feat. Кто-то [Remix]!'), 'ежик кто то');
+  assert.equal(normalizeLyricsText('100 ft'), '100 ft');
+  assert.equal(normalizeLyricsText('Song ft. Artist'), 'song artist');
+  assert.equal(normalizeLyricsText('Song feat Artist'), 'song artist');
+});
+
+test('hasPlayerMarkup detects timecode input or fullscreen root', () => {
+  const withInput = createTestEnv({ html: '<input aria-label="Управление таймкодом">' });
+  assert.equal(hasPlayerMarkup(withInput.doc), true);
+  const withRoot = createTestEnv({ html: '<div class="FullscreenPlayerDesktop_root__x"></div>' });
+  assert.equal(hasPlayerMarkup(withRoot.doc), true);
+  const without = createTestEnv({ html: '<div id="app"></div>' });
+  assert.equal(hasPlayerMarkup(without.doc), false);
+  assert.match(PLAYER_MARKUP_SELECTOR, /FullscreenPlayerDesktop_root/);
+  assert.equal(hasPlayerMarkup(null), false);
 });
 
 test('rankCandidates prefers same title, matching artist and duration', () => {

@@ -1,4 +1,4 @@
-import { lyricsCacheKey, pickLineIndex, estimatePlaybackMs } from './lyrics.js';
+import { lyricsCacheKey, pickLineIndex, estimatePlaybackMs, hasPlayerMarkup } from './lyrics.js';
 
 export const LYRICS_STYLE_ID = 'ymc-lyrics-style';
 
@@ -32,7 +32,6 @@ const TIME_INPUT_SELECTOR = 'input[aria-label="Управление таймко
 const LIKES_SELECTOR = 'button[aria-label="Нравится"]';
 const MENU_SELECTOR = 'button[aria-label="Контекстное меню"]';
 const PAUSE_SELECTOR = 'button[aria-label="Пауза"]';
-const PLAYER_MARKUP_SELECTOR = `${TIME_INPUT_SELECTOR}, ${PLAYER_ROOT_SELECTOR}`;
 
 const TOGGLE_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">'
   + '<path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6h16M4 11h16M4 16h10"/>'
@@ -82,6 +81,7 @@ export function createLyricsUi({
   let requested = false;
   let requestDurationSec = null;
   let loadToken = 0;
+  let loadAbort = null;
   let result = null;
   let viewStatus = 'idle';
   let lines = [];
@@ -107,10 +107,6 @@ export function createLyricsUi({
     style.id = LYRICS_STYLE_ID;
     style.textContent = LYRICS_CSS;
     host.appendChild(style);
-  }
-
-  function hasPlayerMarkup() {
-    return Boolean(doc?.querySelector?.(PLAYER_MARKUP_SELECTOR));
   }
 
   function findPlayerRoot() {
@@ -265,8 +261,19 @@ export function createLyricsUi({
     if (open && panel && panel.isConnected) tick();
   }
 
+  function abortLoad() {
+    const controller = loadAbort;
+    loadAbort = null;
+    if (!controller) return false;
+    try {
+      controller.abort();
+    } catch { /* ignore */ }
+    return true;
+  }
+
   function startLoad({ force = false, durationSec } = {}) {
     if (destroyed || !track || !service || typeof service.load !== 'function') return;
+    abortLoad();
     const resolvedDuration = durationSec !== undefined ? durationSec : readDurationSec();
     requestDurationSec = resolvedDuration;
     requested = true;
@@ -278,22 +285,35 @@ export function createLyricsUi({
     lastActiveIndex = -1;
     renderPanel();
 
+    let controller = null;
+    if (typeof AbortController === 'function') {
+      controller = new AbortController();
+      loadAbort = controller;
+    }
+    const signal = controller?.signal ?? null;
     const opts = force
-      ? { durationSec: resolvedDuration, force: true }
-      : { durationSec: resolvedDuration };
+      ? { durationSec: resolvedDuration, force: true, signal }
+      : { durationSec: resolvedDuration, signal };
     let promise;
     try {
       promise = service.load(track, opts);
     } catch (error) {
       promise = Promise.reject(error);
     }
+    const settle = () => {
+      if (controller && loadAbort === controller) loadAbort = null;
+    };
     Promise.resolve(promise).then(
       (loaded) => {
+        settle();
         if (destroyed || token !== loadToken) return;
+        if (signal?.aborted) return;
         applyResult(loaded);
       },
       () => {
+        settle();
         if (destroyed || token !== loadToken) return;
+        if (signal?.aborted) return;
         applyResult({ status: 'error', source: null, approximate: false, lines: [] });
       },
     );
@@ -334,7 +354,6 @@ export function createLyricsUi({
       && (anchor ? button.nextElementSibling === anchor : controls.lastElementChild === button);
     if (inPlace) return;
     try {
-      if (anchor && anchor.parentElement !== controls) return;
       if (anchor) controls.insertBefore(button, anchor);
       else controls.appendChild(button);
     } catch {
@@ -410,7 +429,15 @@ export function createLyricsUi({
     if (destroyed) return;
     ensureStyle();
     const root = findPlayerRoot();
-    if (track && !requested && hasPlayerMarkup()) startLoad();
+    const native = Boolean(root?.querySelector?.(NATIVE_BUTTON_SELECTOR));
+    if (native) {
+      if (abortLoad()) {
+        loadToken += 1;
+        requested = false;
+      }
+    } else if (track && !requested && hasPlayerMarkup(doc)) {
+      startLoad();
+    }
     if (!root) {
       button?.remove();
       panel?.remove();
@@ -418,7 +445,7 @@ export function createLyricsUi({
       setOpenRootClass(null, false);
       return;
     }
-    if (root.querySelector(NATIVE_BUTTON_SELECTOR)) {
+    if (native) {
       button?.remove();
       panel?.remove();
       stopTickTimer();
@@ -466,7 +493,8 @@ export function createLyricsUi({
     if (destroyed) return;
     const root = findPlayerRoot();
     if (!root) return;
-    if (track && !requested && hasPlayerMarkup()) startLoad();
+    const native = Boolean(root.querySelector(NATIVE_BUTTON_SELECTOR));
+    if (!native && track && !requested && hasPlayerMarkup(doc)) startLoad();
     const input = doc.querySelector(TIME_INPUT_SELECTOR);
     const playing = isPlaying(root);
     const nowMs = nowFn();
@@ -520,15 +548,13 @@ export function createLyricsUi({
     if (!next) return;
     const nextKey = lyricsCacheKey(next);
     if (nextKey === trackKey) {
-      if (track && !requested && hasPlayerMarkup()) {
-        startLoad();
-        refresh();
-      }
+      if (track && !requested && hasPlayerMarkup(doc)) refresh();
       return;
     }
     track = next;
     trackKey = nextKey;
     loadToken += 1;
+    abortLoad();
     requested = false;
     requestDurationSec = null;
     result = null;
@@ -538,11 +564,7 @@ export function createLyricsUi({
     lastValueMs = null;
     activeApplied = null;
     lastActiveIndex = -1;
-    if (hasPlayerMarkup()) {
-      startLoad();
-    } else {
-      renderPanel();
-    }
+    renderPanel();
     refresh();
   }
 
@@ -569,6 +591,7 @@ export function createLyricsUi({
     if (destroyed) return;
     destroyed = true;
     loadToken += 1;
+    abortLoad();
     if (debounceTimer != null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
