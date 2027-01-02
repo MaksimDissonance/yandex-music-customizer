@@ -1,0 +1,453 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createTestEnv } from '../helpers/env.js';
+import { createLyricsUi, LYRICS_STYLE_ID } from '../../src/plugin/lyrics-ui.js';
+import { lyricsCacheKey } from '../../src/plugin/lyrics.js';
+
+const TRACK_A = { key: 'a', artist: 'SODA LUV', title: 'ЯЛРС' };
+const TRACK_B = { key: 'b', artist: 'Другой', title: 'Трек' };
+
+function playerHtml({ native = false, playing = false, queue = false, time = '10', max = '200' } = {}) {
+  return `<div class="FullscreenPlayerDesktop_root___x">
+    <div class="FullscreenPlayerDesktopContent_root__a">
+      <div class="FullscreenPlayerDesktopControls_root__b">
+        <button aria-label="Очередь воспроизведения" class="_root_size_l_1"></button>
+        <button aria-label="${playing ? 'Пауза' : 'Воспроизведение'}"></button>
+        <button aria-label="Контекстное меню" class="_root_size_l_1"></button>
+        ${native ? '<button aria-label="Включить текстомузыку" class="FullscreenPlayerDesktopControls_syncLyricsButton__x"></button>' : ''}
+        <button aria-label="Нравится" class="_root_size_l_1"></button>
+      </div>
+    </div>
+    ${queue ? '<div class="PlayQueue_root__x"></div>' : ''}
+    <input type="range" aria-label="Управление таймкодом" value="${time}" max="${max}">
+  </div>`;
+}
+
+const SYNCED = {
+  status: 'synced',
+  source: 'lrclib',
+  approximate: false,
+  durationSec: 200,
+  lines: [
+    { timeMs: 5000, text: 'Первая строка' },
+    { timeMs: 10500, text: 'Вторая строка' },
+    { timeMs: 16000, text: 'Третья строка' },
+  ],
+};
+
+function fakeService(impl) {
+  const calls = [];
+  return {
+    calls,
+    async load(track, opts = {}) {
+      calls.push({ track, opts });
+      return impl(track, opts, calls.length);
+    },
+  };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function createUi(env, service, options = {}) {
+  return createLyricsUi({
+    doc: env.doc,
+    win: env.win,
+    service,
+    getTrack: () => null,
+    now: () => 0,
+    ...options,
+  });
+}
+
+test('shows toggle only without native sync lyrics and toggles panel', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  assert.ok(env.doc.getElementById(LYRICS_STYLE_ID), 'styles are injected');
+  ui.onTrackChange(TRACK_A);
+  await flush();
+
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const likes = controls.querySelector('button[aria-label="Нравится"]');
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  assert.ok(button, 'toggle is mounted');
+  assert.equal(button.parentElement, controls);
+  assert.equal(button.nextElementSibling, likes, 'placed right before «Нравится»');
+  assert.ok(button.classList.contains('ymc-lyrics-toggle'));
+  assert.ok(button.classList.contains('_root_size_l_1'), 'donor classes are copied');
+  assert.equal(button.tagName, 'BUTTON');
+  assert.equal(button.type, 'button');
+  assert.equal(button.getAttribute('aria-label'), 'Текст песни');
+  assert.equal(button.title, 'Текст песни');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.ok(button.querySelector('svg'), 'text-lines icon');
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null, 'panel is closed by default');
+
+  button.click();
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.ok(panel, 'click opens the panel');
+  assert.equal(panel.getAttribute('role'), 'region');
+  assert.equal(panel.getAttribute('aria-label'), 'Текст песни');
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  const lines = [...panel.querySelectorAll('.ymc-lyrics-line')];
+  assert.deepEqual(lines.map((line) => line.textContent), SYNCED.lines.map((line) => line.text));
+  assert.equal(panel.querySelector('.ymc-lyrics-note').textContent, '', 'no note for synced lyrics');
+  assert.equal(panel.querySelector('.ymc-lyrics-source').textContent, 'LRCLIB');
+
+  button.click();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null, 'second click closes the panel');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+
+  const nativeEnv = createTestEnv({ html: playerHtml({ native: true }) });
+  const nativeUi = createUi(nativeEnv, fakeService(() => SYNCED));
+  t.after(() => nativeUi.destroy());
+  nativeUi.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(nativeEnv.doc.querySelector('[data-ymc-lyrics-toggle]'), null, 'no toggle with native sync lyrics');
+  assert.equal(nativeEnv.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+  assert.equal(nativeUi.getState().button, false);
+});
+
+test('renders loading, approximate note and source', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  let resolveLoad;
+  const service = fakeService(() => new Promise((resolve) => { resolveLoad = resolve; }));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  button.click();
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.ok(panel);
+  assert.match(panel.textContent, /Загружаем текст…/);
+  assert.equal(ui.getState().status, 'loading');
+
+  resolveLoad({ ...SYNCED, status: 'approximate', approximate: true, source: 'lyrics.ovh' });
+  await flush();
+
+  const updated = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.equal(updated.querySelector('.ymc-lyrics-note').textContent, 'Таймкоды приблизительные');
+  assert.equal(updated.querySelector('.ymc-lyrics-source').textContent, 'lyrics.ovh');
+  const lines = [...updated.querySelectorAll('.ymc-lyrics-line')];
+  assert.deepEqual(lines.map((line) => line.textContent), SYNCED.lines.map((line) => line.text));
+  assert.equal(ui.getState().approximate, true);
+  assert.equal(ui.getState().source, 'lyrics.ovh');
+});
+
+test('highlights lines by time with interpolation, pause and seek', async (t) => {
+  const env = createTestEnv({ html: playerHtml({ playing: true, time: '10', max: '200' }) });
+  const service = fakeService(() => SYNCED);
+  let clock = 0;
+  const ui = createUi(env, service, { now: () => clock });
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  const activeText = () => panel.querySelector('.ymc-lyrics-line.is-active')?.textContent ?? null;
+  const pastTexts = () => [...panel.querySelectorAll('.ymc-lyrics-line.is-past')].map((line) => line.textContent);
+
+  ui.tick();
+  assert.equal(activeText(), 'Первая строка');
+  assert.deepEqual(pastTexts(), []);
+  assert.equal(ui.getState().activeIndex, 0);
+  assert.equal(panel.querySelector('.ymc-lyrics-list').style.transform, 'translate3d(0, 0px, 0)');
+
+  clock += 600;
+  ui.tick();
+  assert.equal(activeText(), 'Вторая строка');
+  assert.deepEqual(pastTexts(), ['Первая строка']);
+
+  const pauseButton = env.doc.querySelector('button[aria-label="Пауза"]');
+  pauseButton.setAttribute('aria-label', 'Воспроизведение');
+  clock += 800;
+  ui.tick();
+  assert.equal(activeText(), 'Вторая строка', 'pause freezes the interpolated time at 11 s');
+  assert.equal(ui.getState().activeIndex, 1);
+  assert.equal(ui.getState().paused, true);
+
+  const input = env.doc.querySelector('input[aria-label="Управление таймкодом"]');
+  input.value = '16';
+  ui.tick();
+  assert.equal(activeText(), 'Третья строка');
+  assert.deepEqual(pastTexts(), ['Первая строка', 'Вторая строка']);
+
+  const state = ui.getState();
+  assert.equal(state.open, true);
+  assert.equal(state.visible, true);
+  assert.equal(state.status, 'synced');
+  assert.equal(state.lineCount, 3);
+  assert.equal(state.button, true);
+  assert.equal(state.panel, true);
+});
+
+test('centers the active line using scroll and line geometry', async (t) => {
+  const env = createTestEnv({ html: playerHtml({ time: '11', max: '200' }) });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  const scroll = panel.querySelector('.ymc-lyrics-scroll');
+  const list = panel.querySelector('.ymc-lyrics-list');
+  const lines = [...panel.querySelectorAll('.ymc-lyrics-line')];
+  Object.defineProperty(scroll, 'clientHeight', { value: 300, configurable: true });
+  lines.forEach((line, index) => {
+    Object.defineProperty(line, 'offsetTop', { value: 10 + index * 60, configurable: true });
+    Object.defineProperty(line, 'offsetHeight', { value: 40, configurable: true });
+  });
+
+  ui.tick();
+  assert.equal(panel.querySelector('.ymc-lyrics-line.is-active').textContent, 'Вторая строка');
+  // 300 / 2 - (70 + 40 / 2) = 60
+  assert.equal(list.style.transform, 'translate3d(0, 60px, 0)');
+});
+
+test('shows not found with retry that forces a fresh request', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService((_track, _opts, call) => (call === 1
+    ? { status: 'notFound', lines: [], approximate: false, source: null }
+    : SYNCED));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  let panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.match(panel.textContent, /Текст не найден/);
+  const retry = panel.querySelector('[data-ymc-lyrics-retry]');
+  assert.ok(retry, 'retry button is shown');
+  assert.equal(retry.textContent, 'Повторить');
+
+  retry.click();
+  await flush();
+  assert.equal(service.calls.length, 2);
+  assert.equal(service.calls[1].opts.force, true);
+  assert.equal(service.calls[1].opts.durationSec, 200);
+  panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  const lines = [...panel.querySelectorAll('.ymc-lyrics-line')];
+  assert.deepEqual(lines.map((line) => line.textContent), SYNCED.lines.map((line) => line.text));
+  assert.equal(panel.querySelector('[data-ymc-lyrics-retry]'), null);
+});
+
+test('shows error with retry and instrumental without retry', async (t) => {
+  const errorEnv = createTestEnv({ html: playerHtml() });
+  const errorUi = createUi(errorEnv, fakeService(() => ({
+    status: 'error', source: null, approximate: false, lines: [],
+  })));
+  t.after(() => errorUi.destroy());
+  errorUi.onTrackChange(TRACK_A);
+  await flush();
+  errorEnv.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const errorPanel = errorEnv.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.match(errorPanel.textContent, /Не удалось загрузить текст/);
+  assert.ok(errorPanel.querySelector('[data-ymc-lyrics-retry]'));
+
+  const instrumentalEnv = createTestEnv({ html: playerHtml() });
+  const instrumentalUi = createUi(instrumentalEnv, fakeService(() => ({
+    status: 'instrumental', source: 'lrclib', approximate: false, lines: [],
+  })));
+  t.after(() => instrumentalUi.destroy());
+  instrumentalUi.onTrackChange(TRACK_A);
+  await flush();
+  instrumentalEnv.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const instrumentalPanel = instrumentalEnv.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.match(instrumentalPanel.textContent, /Инструментальная композиция/);
+  assert.equal(instrumentalPanel.querySelector('[data-ymc-lyrics-retry]'), null);
+});
+
+test('hides panel while queue is open and restores it', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.equal(panel.hidden, false);
+
+  const queue = env.doc.createElement('div');
+  queue.className = 'PlayQueue_root__x';
+  root.appendChild(queue);
+  ui.refresh();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.classList.contains('is-hidden'), true);
+
+  queue.remove();
+  ui.refresh();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), panel);
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.classList.contains('is-hidden'), false);
+});
+
+test('restores toggle and panel after re-render without insertion loop', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  const controls = env.doc.querySelector('[class*="FullscreenPlayerDesktopControls_root"]');
+  const root = env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]');
+  const likes = controls.querySelector('button[aria-label="Нравится"]');
+  const button = env.doc.querySelector('[data-ymc-lyrics-toggle]');
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+
+  button.remove();
+  panel.remove();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+
+  ui.refresh();
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), button);
+  assert.equal(button.parentElement, controls);
+  assert.equal(button.nextElementSibling, likes);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), panel);
+  assert.equal(panel.parentElement, root);
+
+  let inserts = 0;
+  const origInsert = controls.insertBefore.bind(controls);
+  const origAppend = controls.appendChild.bind(controls);
+  controls.insertBefore = (...args) => { inserts += 1; return origInsert(...args); };
+  controls.appendChild = (...args) => { inserts += 1; return origAppend(...args); };
+  const origRootAppend = root.appendChild.bind(root);
+  root.appendChild = (...args) => { inserts += 1; return origRootAppend(...args); };
+  ui.refresh();
+  ui.refresh();
+  assert.equal(inserts, 0, 'stable refresh never re-inserts button or panel');
+});
+
+test('remembers open state across track changes and ignores stale responses', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  let resolveA;
+  let resolveB;
+  const service = fakeService((track) => new Promise((resolve) => {
+    if (track.key === 'a') resolveA = resolve;
+    else resolveB = resolve;
+  }));
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  env.doc.querySelector('[data-ymc-lyrics-toggle]').click();
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-panel]'), 'panel opens while loading');
+
+  ui.onTrackChange(TRACK_B);
+  const panel = env.doc.querySelector('[data-ymc-lyrics-panel]');
+  assert.ok(panel, 'panel stays open across track change');
+  assert.equal(service.calls.length, 2);
+  assert.notEqual(lyricsCacheKey(TRACK_A), lyricsCacheKey(TRACK_B));
+  assert.equal(service.calls[1].track, TRACK_B);
+  assert.equal(service.calls[1].opts.durationSec, 200);
+
+  const resultB = { ...SYNCED, lines: [{ timeMs: 5000, text: 'Строка B' }] };
+  const resultA = { ...SYNCED, lines: [{ timeMs: 5000, text: 'Строка A' }] };
+  resolveB(resultB);
+  await flush();
+  assert.deepEqual(
+    [...env.doc.querySelectorAll('.ymc-lyrics-line')].map((line) => line.textContent),
+    ['Строка B'],
+  );
+
+  resolveA(resultA);
+  await flush();
+  assert.deepEqual(
+    [...env.doc.querySelectorAll('.ymc-lyrics-line')].map((line) => line.textContent),
+    ['Строка B'],
+    'late response for the previous track is ignored',
+  );
+  assert.equal(ui.getState().open, true);
+});
+
+test('reloads when timecode max changes, once per change', async (t) => {
+  const env = createTestEnv({ html: playerHtml({ max: '200' }) });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(service.calls.length, 1);
+  assert.equal(service.calls[0].opts.durationSec, 200);
+
+  const input = env.doc.querySelector('input[aria-label="Управление таймкодом"]');
+  input.setAttribute('max', '220');
+  ui.tick();
+  await flush();
+  assert.equal(service.calls.length, 2);
+  assert.equal(service.calls[1].opts.durationSec, 220);
+  assert.equal(service.calls[1].opts.force, undefined);
+
+  ui.tick();
+  await flush();
+  assert.equal(service.calls.length, 2, 'max change is handled only once');
+});
+
+test('loads stored track when player markup appears later', async (t) => {
+  const env = createTestEnv({ html: '<div id="app"><button aria-label="Плеер">ok</button></div>' });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(service.calls.length, 0, 'no network/load without player markup');
+
+  env.doc.body.insertAdjacentHTML('beforeend', playerHtml());
+  ui.refresh();
+  assert.equal(service.calls.length, 1);
+  assert.equal(service.calls[0].opts.durationSec, 200);
+  await flush();
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-toggle]'), 'toggle appears with the player');
+});
+
+test('picks up current track on creation', async (t) => {
+  const env = createTestEnv({ html: playerHtml() });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service, { getTrack: () => TRACK_A });
+  t.after(() => ui.destroy());
+
+  assert.equal(service.calls.length, 1);
+  assert.equal(service.calls[0].track, TRACK_A);
+  await flush();
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-toggle]'));
+});
+
+test('does nothing without player markup and cleans up on destroy', async (t) => {
+  const env = createTestEnv({ html: '<div id="app"><button aria-label="Плеер">ok</button></div>' });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service);
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(service.calls.length, 0);
+  assert.ok(env.doc.getElementById(LYRICS_STYLE_ID));
+
+  ui.destroy();
+  assert.equal(env.doc.getElementById(LYRICS_STYLE_ID), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+
+  ui.onTrackChange(TRACK_B);
+  ui.refresh();
+  await flush();
+  assert.equal(env.doc.getElementById(LYRICS_STYLE_ID), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-toggle]'), null);
+  assert.equal(env.doc.querySelector('[data-ymc-lyrics-panel]'), null);
+  assert.equal(service.calls.length, 0);
+
+  ui.destroy();
+});
