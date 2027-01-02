@@ -18,6 +18,8 @@ export const LYRICS_CSS = `
 .ymc-lyrics-toggle{grid-area: 3 / 2; align-self: flex-end; justify-self: center; margin: 0 0 16px; display: flex; align-items: center; justify-content: center;}
 .ymc-lyrics-toggle[aria-pressed="true"]{color:#ffdb4d}
 .ymc-lyrics-toggle svg{display:block; width:24px; height:24px;}
+.ymc-playerbar-lyrics svg{display:block; width:24px; height:24px;}
+[data-ymc-playerbar-lyrics] + [data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"]{display:none!important;}
 .ymc-lyrics-footer{position:absolute; left:0; right:0; bottom:22px; display:flex; justify-content:center; gap:12px; font-family:"YS Text", sans-serif; font-size:12px; color:rgba(255,255,255,.45); pointer-events:none;}
 .ymc-lyrics-note:empty{display:none;}
 .ymc-lyrics-source{position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;}
@@ -29,6 +31,9 @@ const PLAYER_ROOT_SELECTOR = '[class*="FullscreenPlayerDesktop_root"]';
 const CONTROLS_SELECTOR = '[class*="FullscreenPlayerDesktopControls_root"]';
 const CONTENT_ROOT_SELECTOR = '[class*="FullscreenPlayerDesktopContent_root"]';
 const NATIVE_BUTTON_SELECTOR = '[class*="syncLyricsButton"]';
+const PLAYERBAR_NATIVE_TEXT_SELECTOR = '[data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"]';
+const PLAYERBAR_QUEUE_SELECTOR = '[data-test-id="PLAYERBAR_DESKTOP_PLAY_QUEUE_BUTTON"]';
+const FULLSCREEN_OPEN_SELECTOR = '[data-test-id="FULLSCREEN_PLAYER_BUTTON"], [class*="FullscreenPlayerDesktopButton_button"]';
 const QUEUE_SELECTOR = '[class*="PlayQueue_root"]';
 const TIME_INPUT_SELECTOR = 'input[aria-label="Управление таймкодом"]';
 const LIKES_SELECTOR = 'button[aria-label="Нравится"]';
@@ -69,6 +74,7 @@ export function createLyricsUi({
   let destroyed = false;
   let open = false;
   let button = null;
+  let playerBarButton = null;
   let panel = null;
   let listEl = null;
   let scrollEl = null;
@@ -126,6 +132,12 @@ export function createLyricsUi({
     return Boolean(root?.querySelector?.(PAUSE_SELECTOR));
   }
 
+  function setPressedState() {
+    const value = open ? 'true' : 'false';
+    if (button) button.setAttribute('aria-pressed', value);
+    if (playerBarButton) playerBarButton.setAttribute('aria-pressed', value);
+  }
+
   function buildButton() {
     const el = doc.createElement('button');
     el.type = 'button';
@@ -134,7 +146,7 @@ export function createLyricsUi({
     el.setAttribute('data-ymc-lyrics-toggle', '');
     el.setAttribute('aria-label', 'Текст песни');
     el.title = 'Текст песни';
-    el.setAttribute('aria-pressed', 'false');
+    el.setAttribute('aria-pressed', open ? 'true' : 'false');
     el.innerHTML = TOGGLE_SVG;
     el.addEventListener('click', (event) => {
       event.preventDefault();
@@ -144,16 +156,84 @@ export function createLyricsUi({
     return el;
   }
 
+  function donationClassesFrom(donor, exclude = []) {
+    const excluded = new Set(exclude);
+    return String(donor?.className ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .filter((name) => name !== 'undefined' && !name.startsWith('ymc-') && !excluded.has(name));
+  }
+
   function applyDonorClasses(el, controls) {
     const donor = controls?.querySelector?.(LIKES_SELECTOR) ?? controls?.querySelector?.(MENU_SELECTOR) ?? null;
     if (!donor) return;
-    const donorClasses = String(donor.className ?? '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .filter((name) => name !== 'ymc-lyrics-toggle' && !name.startsWith('ymc-lyrics'))
+    const donorClasses = donationClassesFrom(donor, ['likeButton'])
       .filter((name) => !/likeButton/.test(name));
     const next = [...new Set([...donorClasses, 'ymc-lyrics-toggle'])].join(' ');
     if (el.className !== next) el.className = next;
+  }
+
+  function buildPlayerBarButton() {
+    const el = doc.createElement('button');
+    el.type = 'button';
+    el.className = 'ymc-playerbar-lyrics';
+    el.setAttribute('data-ymc-lyrics', '');
+    el.setAttribute('data-ymc-playerbar-lyrics', '');
+    el.setAttribute('aria-label', 'Текст песни');
+    el.title = 'Текст песни';
+    el.setAttribute('aria-pressed', open ? 'true' : 'false');
+    el.innerHTML = TOGGLE_SVG;
+    el.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (destroyed) return;
+      open = true;
+      setPressedState();
+      if (findPlayerRoot()) {
+        refresh();
+        return;
+      }
+      const fullscreenButton = doc.querySelector(FULLSCREEN_OPEN_SELECTOR);
+      try {
+        fullscreenButton?.click?.();
+      } catch { /* ignore */ }
+      refresh();
+    });
+    return el;
+  }
+
+  function nativePlayerBarLyricsUnavailable(nativeBtn) {
+    return Boolean(
+      nativeBtn.disabled
+      || nativeBtn.hasAttribute('disabled')
+      || nativeBtn.getAttribute('data-disabled') === 'true'
+      || nativeBtn.getAttribute('aria-hidden') === 'true',
+    );
+  }
+
+  function syncPlayerBarButton(nativeFullscreen) {
+    const nativeBtn = doc.querySelector(PLAYERBAR_NATIVE_TEXT_SELECTOR);
+    if (destroyed || !nativeBtn || nativeFullscreen || !nativePlayerBarLyricsUnavailable(nativeBtn)) {
+      if (playerBarButton) playerBarButton.remove();
+      return;
+    }
+    const parent = nativeBtn.parentElement;
+    if (!parent) {
+      if (playerBarButton) playerBarButton.remove();
+      return;
+    }
+    if (!playerBarButton) playerBarButton = buildPlayerBarButton();
+    const queueBtn = doc.querySelector(PLAYERBAR_QUEUE_SELECTOR);
+    const donor = queueBtn ?? nativeBtn;
+    const donorClasses = donationClassesFrom(donor);
+    const next = [...new Set([...donorClasses, 'ymc-playerbar-lyrics'])].join(' ');
+    if (playerBarButton.className !== next) playerBarButton.className = next;
+    playerBarButton.setAttribute('aria-pressed', open ? 'true' : 'false');
+    try {
+      if (playerBarButton.parentElement !== parent || playerBarButton.nextElementSibling !== nativeBtn) {
+        parent.insertBefore(playerBarButton, nativeBtn);
+      }
+    } catch { /* React can replace the player bar mid-update; a later refresh retries. */ }
   }
 
   function buildPanel() {
@@ -329,7 +409,7 @@ export function createLyricsUi({
   function toggle() {
     if (destroyed) return;
     open = !open;
-    if (button) button.setAttribute('aria-pressed', open ? 'true' : 'false');
+    setPressedState();
     refresh();
     if (open && panel && panel.isConnected && lines.length) tick();
   }
@@ -432,6 +512,7 @@ export function createLyricsUi({
     ensureStyle();
     const root = findPlayerRoot();
     const native = Boolean(root?.querySelector?.(NATIVE_BUTTON_SELECTOR));
+    syncPlayerBarButton(native);
     if (native) {
       if (abortLoad()) {
         loadToken += 1;
@@ -587,6 +668,7 @@ export function createLyricsUi({
       activeIndex: lastActiveIndex,
       lineCount: lines.length,
       button: Boolean(button && button.isConnected),
+      playerBarButton: Boolean(playerBarButton && playerBarButton.isConnected),
       panel: panelInDom,
     };
   }
@@ -608,8 +690,10 @@ export function createLyricsUi({
     try { observer?.disconnect(); } catch { /* ignore */ }
     observer = null;
     button?.remove();
+    playerBarButton?.remove();
     panel?.remove();
     button = null;
+    playerBarButton = null;
     panel = null;
     listEl = null;
     scrollEl = null;
@@ -628,7 +712,12 @@ export function createLyricsUi({
       observer = new MutationObserverCtor(() => {
         if (!destroyed) scheduleRefresh();
       });
-      observer.observe(doc.body, { childList: true, subtree: true });
+      observer.observe(doc.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'aria-hidden', 'data-disabled'],
+      });
     }
   } catch {
     observer = null;

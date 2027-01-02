@@ -35,6 +35,19 @@ function playerHtml({
   </div>`;
 }
 
+function playerBarHtml({ lyricsDisabled = true } = {}) {
+  return `<section data-test-id="PLAYERBAR_DESKTOP" class="PlayerBar_root__x">
+    <div class="PlayerBarDesktopWithBackgroundProgressBar_player__ASKKs">
+      <div class="PlayerBarDesktopWithBackgroundProgressBar_meta__FhKTC">
+        <button type="button" data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON" aria-label="Включить текстомузыку Может нарушить доступность" ${lyricsDisabled ? 'disabled="" aria-hidden="true" data-disabled="true"' : 'aria-hidden="false"'} class="_root_2mlxb_13 ${lyricsDisabled ? '_root_secondary_text_2mlxb_398' : '_root_secondary_text_2mlxb_398 _root_secondary_withHover_text_2mlxb_517'}"><span class="_contentContainer_2mlxb_2"><svg class="_icon_2mlxb_1038"><use xlink:href="/icons/sprite.svg#syncLyrics_xs"></use></svg></span></button>
+        <button type="button" data-test-id="PLAYERBAR_DESKTOP_PLAY_QUEUE_BUTTON" aria-label="Очередь воспроизведения" class="_root_2mlxb_13 _root_secondary_text_2mlxb_398 _root_secondary_withHover_text_2mlxb_517 _root_size_xxxs_2mlxb_53"></button>
+        <button type="button" data-test-id="SOUND_QUALITY_BUTTON" aria-label="Настройки звука" class="_root_2mlxb_13"></button>
+      </div>
+      <button type="button" data-test-id="FULLSCREEN_PLAYER_BUTTON" aria-label="Плеер на весь экран" class="FullscreenPlayerDesktopButton_button__7NEl6"></button>
+    </div>
+  </section>`;
+}
+
 const SYNCED = {
   status: 'synced',
   source: 'lrclib',
@@ -71,6 +84,91 @@ function createUi(env, service, options = {}) {
     ...options,
   });
 }
+
+test('replaces the disabled player-bar text icon and opens fullscreen lyrics on click', async (t) => {
+  const env = createTestEnv({ html: playerBarHtml({ lyricsDisabled: true }) });
+  const service = fakeService(() => SYNCED);
+  const ui = createUi(env, service, { debounceMs: 5 });
+  t.after(() => ui.destroy());
+
+  const fullscreenButton = env.doc.querySelector('[data-test-id="FULLSCREEN_PLAYER_BUTTON"]');
+  fullscreenButton.addEventListener('click', () => {
+    env.doc.body.insertAdjacentHTML('beforeend', playerHtml());
+  });
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+
+  const nativeBtn = env.doc.querySelector('[data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"]');
+  const ourBtn = env.doc.querySelector('[data-ymc-playerbar-lyrics]');
+  assert.ok(ourBtn, 'custom player-bar button replaces the pale native icon');
+  assert.equal(ourBtn.parentElement, nativeBtn.parentElement);
+  assert.equal(ourBtn.nextElementSibling, nativeBtn, 'sits right before the native button and hides it via CSS sibling rule');
+  assert.equal(ourBtn.tagName, 'BUTTON');
+  assert.equal(ourBtn.type, 'button');
+  assert.equal(ourBtn.getAttribute('data-ymc-lyrics'), '');
+  assert.equal(ourBtn.getAttribute('aria-label'), 'Текст песни');
+  assert.equal(ourBtn.title, 'Текст песни');
+  assert.ok(ourBtn.querySelector('svg path'), 'uses the same lines icon as the fullscreen toggle');
+  assert.ok(ourBtn.classList.contains('ymc-playerbar-lyrics'));
+  assert.ok(ourBtn.classList.contains('_root_secondary_withHover_text_2mlxb_517'), 'takes enabled sibling button classes');
+  assert.equal(nativeBtn.hasAttribute('disabled'), true, 'native button itself is left untouched');
+  assert.equal(nativeBtn.getAttribute('aria-hidden'), 'true');
+  assert.match(LYRICS_CSS, /\[data-ymc-playerbar-lyrics\] \+ \[data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"\]\{display:none!important;\}/);
+  assert.equal(service.calls.length, 0, 'player bar alone does not trigger a fetch');
+
+  ourBtn.click();
+  await flush();
+  assert.ok(env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]'), 'click opens the fullscreen player');
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-toggle]'), 'fullscreen toggle is mounted for the track');
+  assert.ok(env.doc.querySelector('[data-ymc-lyrics-panel]'), 'lyrics panel opens automatically');
+  assert.equal(env.doc.querySelector('[class*="FullscreenPlayerDesktop_root"]').classList.contains('ymc-lyrics-open'), true);
+  assert.equal(ourBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(service.calls.length, 1, 'lyrics load once the fullscreen markup appears');
+
+  ui.destroy();
+  assert.equal(env.doc.querySelector('[data-ymc-playerbar-lyrics]'), null, 'destroy removes the player-bar button');
+});
+
+test('keeps the native player-bar lyrics button when native text is available', async (t) => {
+  const env = createTestEnv({ html: playerBarHtml({ lyricsDisabled: false }) });
+  const ui = createUi(env, fakeService(() => SYNCED));
+  t.after(() => ui.destroy());
+  const nativeBtn = env.doc.querySelector('[data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"]');
+  const originalClass = nativeBtn.className;
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  assert.equal(env.doc.querySelector('[data-ymc-playerbar-lyrics]'), null, 'native available button is kept as is');
+  assert.equal(nativeBtn.className, originalClass);
+  assert.equal(nativeBtn.hasAttribute('disabled'), false);
+  assert.equal(nativeBtn.getAttribute('aria-hidden'), 'false');
+});
+
+test('swaps the player-bar icon via MutationObserver as native text becomes available', async (t) => {
+  const env = createTestEnv({ html: playerBarHtml({ lyricsDisabled: true }) });
+  const ui = createUi(env, fakeService(() => SYNCED), { debounceMs: 5 });
+  t.after(() => ui.destroy());
+
+  ui.onTrackChange(TRACK_A);
+  await flush();
+  const nativeBtn = env.doc.querySelector('[data-test-id="PLAYERBAR_DESKTOP_SYNC_LYRICS_BUTTON"]');
+  assert.ok(env.doc.querySelector('[data-ymc-playerbar-lyrics]'));
+
+  nativeBtn.disabled = false;
+  nativeBtn.removeAttribute('data-disabled');
+  nativeBtn.setAttribute('aria-hidden', 'false');
+  nativeBtn.classList.add('_root_secondary_withHover_text_2mlxb_517');
+  await wait(80);
+  assert.equal(env.doc.querySelector('[data-ymc-playerbar-lyrics]'), null, 'custom icon hides when native text works');
+  assert.equal(nativeBtn.className.includes('_root_secondary_withHover_text_2mlxb_517'), true);
+
+  nativeBtn.disabled = true;
+  nativeBtn.setAttribute('data-disabled', 'true');
+  nativeBtn.setAttribute('aria-hidden', 'true');
+  await wait(80);
+  assert.ok(env.doc.querySelector('[data-ymc-playerbar-lyrics]'), 'custom icon returns when native text is unavailable again');
+});
 
 test('shows toggle only without native sync lyrics and toggles panel', async (t) => {
   const env = createTestEnv({ html: playerHtml() });
